@@ -44,13 +44,13 @@ jobs:
           fetch-depth: 0
 
       # The script, at the exact commit of THIS workflow file, so a caller
-      # pinned to a sha runs the script of that sha. This repo is public: no token.
+      # pinned to a sha runs the script of that sha. This repo is public: the default
+      # github.token (read-only here) is enough; an empty token is rejected by checkout.
       - uses: actions/checkout@v7
         with:
           repository: korz-sh/central-workflows
           ref: ${{ github.job_workflow_sha }}
           path: .central-workflows
-          token: ''
           persist-credentials: false
 
       - name: Compare against the merge base
