@@ -199,6 +199,28 @@ jobs:
 
 Inputs: `document` (default `openapi.json`), `ignore-file` (default `openapi.breaking-allowed.txt`).
 
+**Deploy mode.** Required checks need a paid plan for private repos, so a PR gate alone can be
+bypassed by a merge. The same workflow also runs from a producer's deploy workflow, as a job the
+deploy `needs:`:
+
+```yaml
+  contract-breaking:
+    if: github.event.workflow_run.conclusion == 'success'
+    permissions: {contents: read, actions: read}
+    uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
+    with:
+      deploy: true
+      ref: ${{ github.event.workflow_run.head_sha }}
+```
+
+It compares the commit with `base_ref` (a push's `before`, optional) or else the last successful
+run of the caller's workflow on the default branch. No previous deploy, or a `before` that is
+zeros or no longer an ancestor (force push) with nothing else to use: passes with a notice. A
+`deployed` that is no longer an ancestor is compared at the merge base. If the lookup of the last
+deploy fails, the job fails. A break that is waived by an `openapi.breaking-allowed.txt` line is
+waived here too; because the base is the last *deployed* commit, a break stays blocked on every
+later push until it is waived or reverted.
+
 An intended break is waived in the same PR with one line per reported change in the ignore file,
 in oasdiff's format `<METHOD> <path> <message>`, naming the consumers already updated. A waiver
 the PR adds that excuses nothing fails the job; lines left by earlier PRs are inert. Not covered:

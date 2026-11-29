@@ -15,6 +15,20 @@ name: Contract breaking-change gate (Reusable)
 #     contract-breaking:
 #       uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
 #
+# Deploy mode (`deploy: true`): the same check, run by a producer's deploy
+# workflow on the commit that reached the default branch, so a break that got in
+# without review cannot deploy. Branch protection is not available to private
+# repos on the Free plan, so this is where the gate is enforced. The caller sets
+# `ref` to the commit being deployed and gives the job `actions: read`; the base
+# is `base_ref` (a push's `before`) or else the last successful run of the
+# caller's own workflow. Edge cases (first deploy, force push) pass with a
+# notice; failing to look the last deploy up fails the job.
+#   jobs:
+#     contract-breaking:
+#       permissions: {contents: read, actions: read}
+#       uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
+#       with: {deploy: true, ref: "${{ github.event.workflow_run.head_sha }}"}
+#
 # An intended break is waived by adding a line to `openapi.breaking-allowed.txt`
 # in the same PR; see the README section "Contract breaking-change gate".
 
@@ -29,9 +43,24 @@ on:
         required: false
         type: string
         default: openapi.breaking-allowed.txt
+      # Deploy mode, see above. All optional; a PR caller sets none of them.
+      deploy:
+        required: false
+        type: boolean
+        default: false
+      ref:
+        required: false
+        type: string
+        default: ''
+      base_ref:
+        required: false
+        type: string
+        default: ''
 
-permissions:
-  contents: read
+# No `permissions:` here on purpose. A reusable workflow cannot ask for more than
+# its caller grants, so declaring `actions: read` would break every PR caller that
+# only has `contents: read`. The callee gets what the calling job grants: a PR
+# caller gives `contents: read`; a deploy caller adds `actions: read`.
 
 jobs:
   breaking:
@@ -42,6 +71,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: ${{ inputs.ref }}
 
       # The script, at the exact commit of THIS workflow file, so a caller
       # pinned to a sha runs the script of that sha. This repo is public: the default
@@ -53,8 +83,37 @@ jobs:
           path: .central-workflows
           persist-credentials: false
 
+      # Deploy mode only. The last deploy that succeeded is the "previously
+      # deployed" commit. A lookup that fails is an infrastructure failure and
+      # stops the job: a gate that cannot run must not look like a gate that passed.
+      - name: Find the last deployed commit
+        if: inputs.deploy
+        id: deployed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ inputs.ref }}
+        run: |
+          file="${WORKFLOW_REF#*/.github/workflows/}"; file="${file%%@*}"
+          if [ -z "$BRANCH" ] || [ -z "$HEAD_SHA" ] || [ -z "$file" ]; then
+            echo "::error::contract-breaking: deploy mode needs the default branch, inputs.ref and the caller workflow (got branch='$BRANCH' ref='$HEAD_SHA' file='$file')"; exit 2
+          fi
+          if ! sha=$(gh api "repos/$REPO/actions/workflows/$file/runs?status=success&branch=$BRANCH&per_page=30" \
+                      --jq "[.workflow_runs[] | select(.head_sha != \"$HEAD_SHA\")] | first | .head_sha // \"\""); then
+            echo "::error::contract-breaking: could not list previous runs of $file (needs actions: read on the calling job). The gate did NOT run; failing the deploy rather than skipping it."; exit 2
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Compare against the merge base
-        run: >-
-          bash .central-workflows/scripts/contract-breaking.sh
-          --document '${{ inputs.document }}'
-          --ignore-file '${{ inputs.ignore-file }}'
+        env:
+          DOCUMENT: ${{ inputs.document }}
+          IGNORE_FILE: ${{ inputs.ignore-file }}
+          DEPLOY: ${{ inputs.deploy }}
+          BASE_REF: ${{ inputs.base_ref }}
+          DEPLOYED: ${{ steps.deployed.outputs.sha }}
+        run: |
+          args=(--document "$DOCUMENT" --ignore-file "$IGNORE_FILE")
+          if [ "$DEPLOY" = true ]; then args+=(--before "$BASE_REF" --deployed "$DEPLOYED"); fi
+          bash .central-workflows/scripts/contract-breaking.sh "${args[@]}"
