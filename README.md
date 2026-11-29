@@ -180,6 +180,31 @@ changes for the repos that install only from public PyPI.
 
 ---
 
+### Contract breaking-change gate
+
+#### `contract-breaking.yml`
+
+Fails a producer's PR when its committed `openapi.json` removes or narrows something a consumer
+may rely on: a removed operation, a removed or retyped response property, a request field that
+became required. It compares the file with the one at the merge base, using
+[oasdiff](https://github.com/oasdiff/oasdiff) pinned by version and sha256 in
+`scripts/contract-breaking.sh`. The script is the only definition; korz-dev's `make verify` runs
+the same file, so local and CI agree.
+
+```yaml
+jobs:
+  contract-breaking:
+    uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
+```
+
+Inputs: `document` (default `openapi.json`), `ignore-file` (default `openapi.breaking-allowed.txt`).
+
+An intended break is waived in the same PR with one line per reported change in the ignore file,
+in oasdiff's format `<METHOD> <path> <message>`, naming the consumers already updated. A waiver
+the PR adds that excuses nothing fails the job; lines left by earlier PRs are inert. Not covered:
+removal of an *optional* response property is not reported by oasdiff, and the gate says nothing
+about documents that are not committed.
+
 ### PR Checks
 
 #### `dotnet-pr-check.yml`
