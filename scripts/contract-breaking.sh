@@ -161,8 +161,13 @@ if [ -f "$IGNORE" ]; then
     | grep -vE '^[[:space:]]*(#|$)' > "$added"
 fi
 
+# oasdiff does not treat `#` as a comment: a header line that quotes an example
+# waiver would waive the real break. Hand it only the real lines.
 ignore_args=()
-[ -f "$IGNORE" ] && ignore_args=(--err-ignore "$IGNORE")
+if [ -f "$IGNORE" ]; then
+  grep -vE '^[[:space:]]*(#|$)' "$IGNORE" > "$W/ignore.clean" || true
+  ignore_args=(--err-ignore "$W/ignore.clean")
+fi
 
 "$OASDIFF" breaking "$B" "$DOC" --fail-on ERR "${ignore_args[@]}"
 rc=$?

@@ -93,6 +93,14 @@ git add openapi.breaking-allowed.txt; git commit -q -m "old waiver"
 cp "$FIX/additive.json" openapi.json
 expect "old inert waiver" 0 'No breaking changes'
 
+# A COMMENT that quotes a waiver must not waive anything: every producer's header
+# shows an example line, and oasdiff itself does not treat `#` as a comment.
+new_repo "$T/r" base.json; cp "$FIX/rm_op.json" openapi.json
+printf '# example, not a waiver:\n#   %s\n' "$WAIVER" > openapi.breaking-allowed.txt
+git add openapi.breaking-allowed.txt; git commit -q -m "header with an example"
+cp "$FIX/rm_op.json" openapi.json
+expect "waiver quoted in a comment is not a waiver" 1 'DELETE /tenants/{tenantId}/roles/{roleId}'
+
 # --- deploy mode: the base is the push's `before`, or the last deployed sha ----
 # A deploy gate runs on the commit that reached the default branch. `before` is
 # what the push replaced; `deployed` is the sha of the last successful deploy.
