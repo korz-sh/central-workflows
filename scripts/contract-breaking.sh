@@ -4,6 +4,7 @@
 #   contract-breaking.sh [--document openapi.json]
 #                        [--ignore-file openapi.breaking-allowed.txt]
 #                        [--base <git rev>]
+#                        [--before <sha>] [--deployed <sha>]
 #
 # Run from the root of the producer repo. Compares the document in the working
 # tree with the one at the merge base and fails when the change removes or
@@ -16,6 +17,14 @@
 # Exit: 0 pass, 1 the gate failed (breaking change, or a waiver that matches
 # nothing), 2 the tool could not run (download, checksum, bad input). A tooling
 # failure is never reported as a pass.
+#
+# Deploy mode (--before / --deployed): the gate runs on the commit that reached
+# the default branch, before it deploys. The base is the push's `before` sha, or
+# else the sha of the last successful deploy. A `before` of all zeros (first
+# push) or one that is no longer an ancestor (force push) is skipped in favour of
+# `deployed`; a `deployed` that is no longer an ancestor is compared at the
+# merge base. With nothing usable, it passes with a notice. Failing to LOOK UP
+# those shas is the caller's to report (exit 2), never a pass.
 #
 # Waivers: a line in the ignore file excuses ONE reported change, in oasdiff's
 # format `<METHOD> <path> <message or id>`. A line ADDED by this change that
@@ -35,11 +44,14 @@ declare -A OASDIFF_SHA=(
 DOC=openapi.json
 IGNORE=openapi.breaking-allowed.txt
 BASE=
+DEPLOY=0; BEFORE=; DEPLOYED=
 while [ $# -gt 0 ]; do
   case "$1" in
     --document) DOC="$2"; shift 2 ;;
     --ignore-file) IGNORE="$2"; shift 2 ;;
     --base) BASE="$2"; shift 2 ;;
+    --before) BEFORE="$2"; DEPLOY=1; shift 2 ;;
+    --deployed) DEPLOYED="$2"; DEPLOY=1; shift 2 ;;
     *) echo "contract-breaking: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -69,8 +81,34 @@ provision_oasdiff() {
   rm -rf "$tmp"
 }
 
+# Deploy mode. Sets BASE, or exits 0 with a notice when there is nothing to compare.
+resolve_deploy_base() {
+  local c mb zeros=0000000000000000000000000000000000000000 skipped=
+  if [ -n "$BEFORE" ] && [ "$BEFORE" != "$zeros" ]; then
+    if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+      skipped="before ${BEFORE:0:12} is not in this clone"
+    elif git merge-base --is-ancestor "$BEFORE" HEAD; then
+      BASE=$BEFORE; return
+    else
+      skipped="before ${BEFORE:0:12} is not an ancestor of HEAD (force push)"
+    fi
+    echo "contract-breaking: notice: $skipped."
+  fi
+  c=$DEPLOYED
+  if [ -n "$c" ] && git cat-file -e "$c^{commit}" 2>/dev/null; then
+    if git merge-base --is-ancestor "$c" HEAD; then BASE=$c; return; fi
+    if mb=$(git merge-base "$c" HEAD); then
+      echo "contract-breaking: notice: last deployed ${c:0:12} is not an ancestor of HEAD; comparing at the merge base ${mb:0:12}."
+      BASE=$mb; return
+    fi
+  fi
+  echo "contract-breaking: notice: no previous deployed commit to compare with${skipped:+ ($skipped)}; nothing to compare, passing."
+  exit 0
+}
+
 resolve_base() {
   if [ -n "$BASE" ]; then return; fi
+  if [ "$DEPLOY" -eq 1 ]; then resolve_deploy_base; return; fi
   local ref
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
     BASE=$(git merge-base "origin/$GITHUB_BASE_REF" HEAD) \
