@@ -220,6 +220,9 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
+      - name: Contract breaking-change gate tests
+        run: bash tests/test_contract_breaking.sh
+
       - name: Runner routing regression tests
         run: |
           python3 -m venv "$RUNNER_TEMP/routing-tests"

@@ -1,0 +1,60 @@
+name: Contract breaking-change gate (Reusable)
+
+# Fails a producer's PR when its committed OpenAPI document removes or narrows
+# something a consumer may rely on. The existing drift gate (`emit_openapi.py
+# --check`) catches a document that is stale against the code; it cannot catch a
+# PR that edits code and document consistently and drops a field. This compares
+# the document with the one at the merge base.
+#
+# The logic lives in scripts/contract-breaking.sh and nowhere else. korz-dev's
+# `make verify` runs the same script from a sibling checkout, so a break that
+# fails here fails locally with the same message.
+#
+# Caller:
+#   jobs:
+#     contract-breaking:
+#       uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
+#
+# An intended break is waived by adding a line to `openapi.breaking-allowed.txt`
+# in the same PR; see the README section "Contract breaking-change gate".
+
+on:
+  workflow_call:
+    inputs:
+      document:
+        required: false
+        type: string
+        default: openapi.json
+      ignore-file:
+        required: false
+        type: string
+        default: openapi.breaking-allowed.txt
+
+permissions:
+  contents: read
+
+jobs:
+  breaking:
+    runs-on: ${{ (github.event.repository.private == false || vars.KORZ_RUNNER_BACKEND == 'github') && 'ubuntu-latest' || fromJSON(vars.KORZ_RUNNER_LABELS || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      # The merge base needs history, not the default depth of 1.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The script, at the exact commit of THIS workflow file, so a caller
+      # pinned to a sha runs the script of that sha. This repo is public: no token.
+      - uses: actions/checkout@v7
+        with:
+          repository: korz-sh/central-workflows
+          ref: ${{ github.job_workflow_sha }}
+          path: .central-workflows
+          token: ''
+          persist-credentials: false
+
+      - name: Compare against the merge base
+        run: >-
+          bash .central-workflows/scripts/contract-breaking.sh
+          --document '${{ inputs.document }}'
+          --ignore-file '${{ inputs.ignore-file }}'
