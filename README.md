@@ -108,78 +108,6 @@ jobs:
 
 ---
 
-### CI (validate → test → coverage → korz-status)
-
-#### `ci-dotnet.yml`
-
-```yaml
-jobs:
-  ci:
-    uses: korz-sh/central-workflows/.github/workflows/ci-dotnet.yml@main
-    with:
-      service-name: my-service          # required
-      dotnet-version: '10.0.x'          # optional, default: 10.0.x
-      coverage-json-path: 'coverage/coverage.json'  # optional
-    secrets: inherit
-```
-
-#### `ci-go.yml`
-
-```yaml
-jobs:
-  ci:
-    uses: korz-sh/central-workflows/.github/workflows/ci-go.yml@main
-    with:
-      service-name: my-service   # required
-      go-version: '1.23.x'       # optional, default: 1.23.x
-    secrets: inherit
-```
-
-#### `ci-node.yml`
-
-```yaml
-jobs:
-  ci:
-    uses: korz-sh/central-workflows/.github/workflows/ci-node.yml@main
-    with:
-      service-name: my-service          # required
-      node-version: '20.x'              # optional, default: 20.x
-      package-manager: npm              # optional: npm | pnpm, default: npm
-      pnpm-version: '9.1.4'             # optional
-      coverage-glob: 'src/**/*.ts'      # optional
-      run-type-check: false             # optional, default: false
-    secrets: inherit
-```
-
-#### `ci-python.yml`
-
-```yaml
-jobs:
-  ci:
-    uses: korz-sh/central-workflows/.github/workflows/ci-python.yml@main
-    with:
-      service-name: my-service              # required
-      python-version: '3.12'                # optional, default: 3.12
-      requirements: requirements-dev.txt    # optional
-      test-command: 'python -m pytest tests/ -q'   # optional
-      lint-command: ''                      # optional — empty skips the lint job
-      extra-checks: ''                      # optional — non-pytest gates
-      codeartifact-domain: korz             # optional — for private packages
-      codeartifact-repository: tessera      # optional
-    secrets: inherit
-```
-
-The venv is not a style choice: PEP 668 marks Debian's Python
-externally-managed, so a plain `pip install` dies on a self-hosted runner and
-succeeds on GitHub's image. Every Python repo here was hand-rolling the same
-six steps and had already drifted.
-
-`codeartifact-domain` mints a 12-hour pip token with the assumed AWS role, for
-packages published privately (`tessera-db`). Empty by default, so nothing
-changes for the repos that install only from public PyPI.
-
----
-
 ### Contract breaking-change gate
 
 #### `contract-breaking.yml`
@@ -350,22 +278,6 @@ jobs:
 **Outputs:** `deployment-url`
 
 **Privacy:** Set `PREVIEW_PASSWORD` in Vercel project env vars to enable the middleware password gate. Remove it (or leave unset) to make the site public.
-
----
-
-#### `publish-status.yml` — Publish coverage to korz-status dashboard
-
-Called internally by `ci-dotnet.yml`, `ci-go.yml`, and `ci-node.yml`. Pushes coverage percentage and badge to [korz-status](https://github.com/korz-sh/korz-status).
-
-```yaml
-uses: korz-sh/central-workflows/.github/workflows/publish-status.yml@main
-with:
-  service-name: my-service
-  coverage-percentage: ${{ steps.coverage.outputs.percentage }}
-  run-id: ${{ github.run_id }}
-secrets:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-```
 
 ---
 
