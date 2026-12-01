@@ -62,7 +62,11 @@ on:
 
 jobs:
   deploy:
-    runs-on: ${{ vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
+    # Sin Docker (aws cli + jq), así que no paga un minuto de CodeBuild: corre
+    # en el runner ECS utility. El default es literal porque las variables de
+    # la org no llegan a los repos privados que llaman esto (change
+    # 2026-12-01-ci-build-cost, riesgo R1).
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
       contents: read
