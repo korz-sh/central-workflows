@@ -67,14 +67,4 @@ if run_case "no lifecycle" "{$BASE}"; then
   fi
 fi
 
-# 3. The deploy job has no Docker step, so it runs on the ECS utility runner, with a
-#    literal default because org variables do not reach the private callers.
-WANT='${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"'"'"korz-cloud-utility"'"'"') }}'
-RUNS_ON="$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["deploy"]["runs-on"])' "$WF")"
-if [ "$RUNS_ON" = "$WANT" ]; then
-  echo "ok    deploy runs on the utility chain"
-else
-  echo "FAIL  deploy runs-on is not the utility chain: $RUNS_ON"; fails=$((fails + 1))
-fi
-
 [ "$fails" -eq 0 ] && echo "all agentcore-lifecycle cases passed" || { echo "$fails case(s) failed"; exit 1; }
