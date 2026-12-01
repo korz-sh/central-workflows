@@ -91,22 +91,12 @@ jobs:
     if: |
       inputs.build-conclusion == 'success' &&
       inputs.trigger-branch == inputs.staging-branch
-    # Build/deploy corre en GitHub, NO en el self-hosted, aunque el CI sí lo use.
-    #
-    # KORZ_BUILD_RUNNER_LABELS existe sólo para partir eso en dos. El
-    # self-hosted es la máquina de trabajo del dev, y estos jobs son los caros:
-    # un `docker build` se come la RAM y deja atrás capas y cachés de buildx —
-    # 31 GB de volúmenes huérfanos la última vez, con el disco al 99%.
-    #
-    # El CI (tests, lint, contract) es liviano y sigue donde diga
-    # KORZ_RUNNER_LABELS. Sin la variable nueva, esto cae a ubuntu-latest, que
-    # es el default correcto para un repo que no configuró nada.
-    # KORZ_CODEBUILD_PROJECT tiene precedencia: el label de CodeBuild exige el
-    # run_id interpolado (codebuild-<proyecto>-<run_id>-<run_attempt>) y GitHub
-    # NO evalúa ${{ }} dentro de valores de variables, así que el formato se
-    # arma acá con format(). Sin esa var, KORZ_BUILD_RUNNER_LABELS como
-    # siempre, y sin ninguna, ubuntu-latest.
-    runs-on: ${{ vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
+    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility y no
+    # paga minutos de CodeBuild. Default literal porque las variables de la
+    # org no llegan a los repos privados que llaman esto (change
+    # 2026-12-01-ci-build-cost, riesgo R1). La imagen se construye en
+    # build-docker-ecr.yml, que sí sigue en CodeBuild.
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
       contents: read
@@ -120,9 +110,14 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
           aws-region: ${{ inputs.aws-region-staging }}
 
-      - name: Login to Amazon ECR
+      # Sólo se usa `outputs.registry`. amazon-ecr-login hacía `docker login`,
+      # que en Fargate no corre; el registry se arma con la cuenta. El id
+      # queda igual para no tocar `steps.login-ecr.outputs.registry`.
+      - name: ECR registry
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        run: |
+          set -euo pipefail
+          echo "registry=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com" >> "$GITHUB_OUTPUT"
 
       - name: Update Lambda function (staging)
         env:
@@ -382,22 +377,12 @@ jobs:
 
   deploy-prod:
     if: inputs.build-conclusion == 'success' && inputs.prod-branch != '' && inputs.trigger-branch == inputs.prod-branch
-    # Build/deploy corre en GitHub, NO en el self-hosted, aunque el CI sí lo use.
-    #
-    # KORZ_BUILD_RUNNER_LABELS existe sólo para partir eso en dos. El
-    # self-hosted es la máquina de trabajo del dev, y estos jobs son los caros:
-    # un `docker build` se come la RAM y deja atrás capas y cachés de buildx —
-    # 31 GB de volúmenes huérfanos la última vez, con el disco al 99%.
-    #
-    # El CI (tests, lint, contract) es liviano y sigue donde diga
-    # KORZ_RUNNER_LABELS. Sin la variable nueva, esto cae a ubuntu-latest, que
-    # es el default correcto para un repo que no configuró nada.
-    # KORZ_CODEBUILD_PROJECT tiene precedencia: el label de CodeBuild exige el
-    # run_id interpolado (codebuild-<proyecto>-<run_id>-<run_attempt>) y GitHub
-    # NO evalúa ${{ }} dentro de valores de variables, así que el formato se
-    # arma acá con format(). Sin esa var, KORZ_BUILD_RUNNER_LABELS como
-    # siempre, y sin ninguna, ubuntu-latest.
-    runs-on: ${{ vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
+    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility y no
+    # paga minutos de CodeBuild. Default literal porque las variables de la
+    # org no llegan a los repos privados que llaman esto (change
+    # 2026-12-01-ci-build-cost, riesgo R1). La imagen se construye en
+    # build-docker-ecr.yml, que sí sigue en CodeBuild.
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
       contents: write
@@ -411,9 +396,14 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
           aws-region: ${{ inputs.aws-region-prod }}
 
-      - name: Login to Amazon ECR
+      # Sólo se usa `outputs.registry`. amazon-ecr-login hacía `docker login`,
+      # que en Fargate no corre; el registry se arma con la cuenta. El id
+      # queda igual para no tocar `steps.login-ecr.outputs.registry`.
+      - name: ECR registry
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        run: |
+          set -euo pipefail
+          echo "registry=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com" >> "$GITHUB_OUTPUT"
 
       - name: Update Lambda function (prod)
         env:

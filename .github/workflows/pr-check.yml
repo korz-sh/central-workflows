@@ -226,6 +226,9 @@ jobs:
       - name: deploy-agentcore forwards lifecycleConfiguration
         run: bash tests/agentcore-lifecycle.test.sh
 
+      - name: deploy-lambda computes the ECR registry without Docker
+        run: bash tests/ecr-registry.test.sh
+
       - name: Runner routing regression tests
         run: |
           python3 -m venv "$RUNNER_TEMP/routing-tests"
