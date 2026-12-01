@@ -223,6 +223,9 @@ jobs:
       - name: Contract breaking-change gate tests
         run: bash tests/test_contract_breaking.sh
 
+      - name: deploy-agentcore forwards lifecycleConfiguration
+        run: bash tests/agentcore-lifecycle.test.sh
+
       - name: Runner routing regression tests
         run: |
           python3 -m venv "$RUNNER_TEMP/routing-tests"

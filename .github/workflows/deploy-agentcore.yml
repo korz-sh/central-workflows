@@ -90,6 +90,9 @@ jobs:
           jq -c '.protocolConfiguration' live.json > proto.json
           jq -c '.networkConfiguration'  live.json > net.json
           jq -c '.environmentVariables // {}' live.json > env.json
+          # El idle timeout (lifecycleConfiguration) también: sin reenviarlo,
+          # cada deploy lo vuelve a 900 s. Vacío si el runtime no tiene uno.
+          jq -c '.lifecycleConfiguration // empty' live.json > life.json
           ROLE=$(jq -r '.roleArn' live.json)
           OLD=$(jq -r '.agentRuntimeArtifact.containerConfiguration.containerUri' live.json)
           # `description` es el cuarto, y se descubrio tarde: un plan de
@@ -145,6 +148,9 @@ jobs:
           EXTRA=()
           if [ -n "$DESC" ]; then
             EXTRA+=(--description "$DESC")
+          fi
+          if [ -s life.json ]; then
+            EXTRA+=(--lifecycle-configuration "file://life.json")
           fi
 
           aws bedrock-agentcore-control update-agent-runtime \
