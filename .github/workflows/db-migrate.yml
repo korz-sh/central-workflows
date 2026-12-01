@@ -1,0 +1,78 @@
+name: DB migrate (Reusable)
+
+# postgres-in-aws 3.3 (design 9, spec db-migrate-runner): the one migrate step
+# for identity-api-v2, rbac-api, entitlement-api, web-api and prod's
+# deploy-prod.yml. It runs the service's own migrate command inside
+# korz-<env>-db-migrate, a CodeBuild project in the env's private subnets,
+# so this job never holds a database credential and needs no Docker and no
+# psql: it zips scripts/ and migrations/, starts the build, waits, prints the
+# build log and fails unless the build SUCCEEDED. The logic is
+# scripts/db-migrate.sh (tests/db-migrate.test.sh).
+#
+# Caller (a job, with `deploy: needs: migrate`):
+#
+#   migrate:
+#     needs: [ci-verde, contract-breaking]
+#     uses: korz-sh/central-workflows/.github/workflows/db-migrate.yml@main
+#     with:
+#       env: stage
+#       ref: ${{ github.event.workflow_run.head_sha }}
+#       migrate-command: ./scripts/migrate.sh
+#     secrets:
+#       AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+
+on:
+  workflow_call:
+    inputs:
+      env:
+        required: true
+        type: string
+        description: 'stage or prod: names korz-<env>-db-migrate and its bucket'
+      ref:
+        required: true
+        type: string
+        description: 'Commit whose migrations run (github.event.workflow_run.head_sha)'
+      migrate-command:
+        required: false
+        type: string
+        default: './scripts/migrate.sh'
+        description: 'Run with bash -c in the build, in the unpacked source; DB_* PGPASSWORD DATABASE_URL are set there'
+      aws-region:
+        required: false
+        type: string
+        default: 'us-east-2'
+    secrets:
+      AWS_ROLE_ARN:
+        required: true
+
+jobs:
+  migrate:
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    permissions:
+      id-token: write
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # The script at the same commit as this workflow, not the caller's tree.
+      - uses: actions/checkout@v7
+        with:
+          repository: korz-sh/central-workflows
+          ref: ${{ github.job_workflow_sha }}
+          path: .central-workflows
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Migrate inside korz-${{ inputs.env }}-db-migrate
+        env:
+          DB_ENV: ${{ inputs.env }}
+          MIGRATE_COMMAND: ${{ inputs.migrate-command }}
+        run: bash .central-workflows/scripts/db-migrate.sh
