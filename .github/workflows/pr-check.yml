@@ -232,6 +232,9 @@ jobs:
       - name: db-migrate uploads, starts, waits and fails unless SUCCEEDED
         run: bash tests/db-migrate.test.sh
 
+      - name: No workflow prints a Lambda environment
+        run: bash tests/lambda-env-not-logged.test.sh
+
       - name: Runner routing regression tests
         run: |
           python3 -m venv "$RUNNER_TEMP/routing-tests"

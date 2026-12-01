@@ -128,10 +128,13 @@ jobs:
             exit 1
           fi
           IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr-repo }}:latest"
+          # --query: the full answer is the function configuration, Environment.Variables
+          # (the database password) included, and it went to the job log (CWE-532).
           aws lambda update-function-code \
             --function-name $LAMBDA_FUNCTION \
             --image-uri $IMAGE_URI \
-            --region ${{ inputs.aws-region-staging }}
+            --region ${{ inputs.aws-region-staging }} \
+            --query LastUpdateStatus --output text
           echo "✅ Lambda updated: $IMAGE_URI"
 
       - name: Wait for Lambda to stabilize
@@ -417,7 +420,8 @@ jobs:
           aws lambda update-function-code \
             --function-name $LAMBDA_FUNCTION \
             --image-uri $IMAGE_URI \
-            --region ${{ inputs.aws-region-prod }}
+            --region ${{ inputs.aws-region-prod }} \
+            --query LastUpdateStatus --output text
           echo "✅ Lambda updated: $IMAGE_URI"
 
       - name: Wait for Lambda to stabilize
