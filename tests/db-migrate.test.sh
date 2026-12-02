@@ -100,7 +100,7 @@ for o in json.load(open(sys.argv[1])):
 }
 
 X="DB_SERVICE=rbac"; runx SUCCEEDED
-if [ "$RC" -eq 0 ] && [ "$(overrides_value MIGRATE_COMMAND)" = "PLAINTEXT ./.korz-migrate/migrate.sh --service rbac" ]; then
+if [ "$RC" -eq 0 ] && [ "$(overrides_value MIGRATE_COMMAND)" = "PLAINTEXT bash ./.korz-migrate/migrate.sh --service rbac" ]; then
   ok "service alone: default command runs the packaged runner for that service"
 else fail "service default rc=$RC command=$(overrides_value MIGRATE_COMMAND) out=$OUT"; fi
 

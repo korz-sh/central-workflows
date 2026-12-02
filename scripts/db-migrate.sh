@@ -8,7 +8,7 @@
 # database credential: the build resolves it. No Docker. Tested by tests/db-migrate.test.sh.
 #
 # Env: DB_ENV (stage|prod), DB_SERVICE (service name, ^[a-z]+$), MIGRATE_COMMAND (optional: overrides the default
-# "./.korz-migrate/migrate.sh --service <DB_SERVICE>"), AWS_REGION, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_RUN_ID,
+# "bash ./.korz-migrate/migrate.sh --service <DB_SERVICE>"), AWS_REGION, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_RUN_ID,
 # GITHUB_RUN_ATTEMPT, WAIT_SECONDS (default 1320: under the job's 25 min), POLL_SECONDS (default 10).
 set -euo pipefail
 
@@ -18,7 +18,8 @@ if [ -z "${MIGRATE_COMMAND:-}" ]; then
   if ! [[ "${DB_SERVICE:-}" =~ ^[a-z]+$ ]]; then
     echo "::error::no migrate command: set the service input (^[a-z]+\$) or migrate-command"; exit 2
   fi
-  MIGRATE_COMMAND="./.korz-migrate/migrate.sh --service $DB_SERVICE"
+  # bash, not ./path: the zip does not carry the executable bit, so the packaged runner is not relied on to be +x.
+  MIGRATE_COMMAND="bash ./.korz-migrate/migrate.sh --service $DB_SERVICE"
 fi
 export MIGRATE_COMMAND
 WAIT_SECONDS="${WAIT_SECONDS:-1320}"
