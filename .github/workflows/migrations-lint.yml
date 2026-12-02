@@ -1,0 +1,56 @@
+name: Migrations lint (Reusable)
+
+# db-migrations-discipline 2.2 (design 5, spec db-migration-lint): the PR check for migrations/*.sql in the four services
+# (identity-api-v2, rbac-api, entitlement-api, web-api). Each service calls this on pull_request and makes its job
+# required (or follows the merge convention in korz-root .claude/rules/db-migrations.md). The logic is
+# scripts/migrate/lint.py (tests/migrations-lint.test.sh), run from this repo's checkout at the workflow's commit.
+#
+# Caller (a job on pull_request):
+#
+#   migrations-lint:
+#     uses: korz-sh/central-workflows/.github/workflows/migrations-lint.yml@main
+#     with:
+#       base-ref: ${{ github.base_ref }}
+
+on:
+  workflow_call:
+    inputs:
+      base-ref:
+        required: false
+        type: string
+        default: ''
+        description: 'Base branch of the PR; defaults to the caller event''s github.base_ref'
+
+jobs:
+  lint:
+    # ubuntu-latest, not the org runner labels: a lint that queues for hours on a self-hosted label that has no runner
+    # is worse than one that reports (same reasoning as pr-check.yml).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The lint at the same commit as this workflow, not the caller's tree.
+      - uses: actions/checkout@v7
+        with:
+          repository: korz-sh/central-workflows
+          ref: ${{ github.job_workflow_sha }}
+          path: .central-workflows
+          persist-credentials: false
+
+      - name: Lint migrations/*.sql against the PR base
+        env:
+          BASE_REF: ${{ inputs.base-ref || github.base_ref }}
+        run: |
+          if [ -z "$BASE_REF" ]; then
+            echo "::error::no base ref: pass base-ref or run on pull_request"; exit 2
+          fi
+          if [ ! -d migrations ]; then
+            echo "no migrations/ in this repo: nothing to lint"; exit 0
+          fi
+          python3 .central-workflows/scripts/migrate/lint.py --base "origin/$BASE_REF" --dir migrations
