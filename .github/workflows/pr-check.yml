@@ -240,3 +240,14 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/routing-tests"
           "$RUNNER_TEMP/routing-tests/bin/pip" install pytest
           "$RUNNER_TEMP/routing-tests/bin/python" -m pytest scripts -q
+
+  # The shared migration runner against a real Postgres (db-migrations-discipline, design 4): cases R1-R12. Its own
+  # job so the Postgres start and its 30 s readiness bound do not share a timeout with the validate job.
+  migrate-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Runner cases R1-R12 on a throwaway Postgres
+        run: bash tests/migrate-runner.test.sh
