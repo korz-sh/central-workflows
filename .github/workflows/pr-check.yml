@@ -235,6 +235,9 @@ jobs:
       - name: "Migrations lint: every spec scenario as a fixture (db-migration-lint)"
         run: bash tests/migrations-lint.test.sh
 
+      - name: "Schema-diff normalizer: noise dropped, schema kept (db-schema-parity)"
+        run: bash tests/schema-diff.test.sh
+
       - name: No workflow prints a Lambda environment
         run: bash tests/lambda-env-not-logged.test.sh
 
