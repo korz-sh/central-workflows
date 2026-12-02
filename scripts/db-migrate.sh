@@ -1,36 +1,57 @@
 #!/usr/bin/env bash
 # Runs a service's migrate command inside korz-<env>-db-migrate (postgres-in-aws 3.3, design 9).
 #
-# From the caller's checkout: zip scripts/ and migrations/, upload to korz-<env>-db-migrate-<account>/<repo>/
-# <run>-<attempt>.zip, start-build with that source and MIGRATE_COMMAND, wait for a terminal status (CodeBuild has
-# no CLI waiter), print the build log, and fail unless SUCCEEDED. The job never holds a database credential: the
-# build resolves it. No Docker. Tested by tests/db-migrate.test.sh.
+# From the caller's checkout: zip migrations/ (and scripts/ when the caller has one) plus this repo's runner
+# (scripts/migrate/ here, stored as .korz-migrate/ so it is the same commit as the workflow, design 1 and 3), upload to
+# korz-<env>-db-migrate-<account>/<repo>/<run>-<attempt>.zip, start-build with that source and MIGRATE_COMMAND, wait for a
+# terminal status (CodeBuild has no CLI waiter), print the build log, and fail unless SUCCEEDED. The job never holds a
+# database credential: the build resolves it. No Docker. Tested by tests/db-migrate.test.sh.
 #
-# Env: DB_ENV (stage|prod), MIGRATE_COMMAND, AWS_REGION, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT,
-# WAIT_SECONDS (default 1320: under the job's 25 min), POLL_SECONDS (default 10).
+# Env: DB_ENV (stage|prod), DB_SERVICE (service name, ^[a-z]+$), MIGRATE_COMMAND (optional: overrides the default
+# "./.korz-migrate/migrate.sh --service <DB_SERVICE>"), AWS_REGION, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_RUN_ID,
+# GITHUB_RUN_ATTEMPT, WAIT_SECONDS (default 1320: under the job's 25 min), POLL_SECONDS (default 10).
 set -euo pipefail
 
-: "${DB_ENV:?}" "${MIGRATE_COMMAND:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
+here="$(cd "$(dirname "$0")" && pwd)"
+: "${DB_ENV:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
+if [ -z "${MIGRATE_COMMAND:-}" ]; then
+  if ! [[ "${DB_SERVICE:-}" =~ ^[a-z]+$ ]]; then
+    echo "::error::no migrate command: set the service input (^[a-z]+\$) or migrate-command"; exit 2
+  fi
+  MIGRATE_COMMAND="./.korz-migrate/migrate.sh --service $DB_SERVICE"
+fi
+export MIGRATE_COMMAND
 WAIT_SECONDS="${WAIT_SECONDS:-1320}"
 POLL_SECONDS="${POLL_SECONDS:-10}"
 project="korz-${DB_ENV}-db-migrate"
 
-for d in scripts migrations; do
-  [ -d "$d" ] || { echo "::error::no $d/ in $(pwd): nothing to migrate from"; exit 1; }
-done
+[ -d migrations ] || { echo "::error::no migrations/ in $(pwd): nothing to migrate from"; exit 1; }
 
 account="$(aws sts get-caller-identity --query Account --output text)"
 echo "::add-mask::$account"
 bucket="${project}-${account}"
 key="${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}.zip"
 
+# The runner comes from this checkout (the workflow's commit), never from the caller's tree: a caller's own
+# scripts/migrate/ is not shipped as the runner.
+stage="$(mktemp -d)"
+cp -R migrations "$stage/migrations"
+cp -R "$here/migrate" "$stage/.korz-migrate"
+if [ -d scripts ]; then cp -R scripts "$stage/scripts"; fi
+
 # A zip, not a tarball: a CodeBuild S3 source is a ZIP or a folder.
 zip="$(mktemp -d)/source.zip"
-python3 -m zipfile -c "$zip" scripts migrations
+(cd "$stage" && python3 -m zipfile -c "$zip" migrations .korz-migrate $(if [ -d scripts ]; then echo scripts; fi))
 aws s3 cp --only-show-errors "$zip" "s3://$bucket/$key"
 
+# MIGRATE_ACTOR names the run in the history table (applied_by): repo@sha, run id and attempt.
+sha="${GITHUB_SHA:-unknown}"
+export MIGRATE_ACTOR="${GITHUB_REPOSITORY}@${sha:0:12} run ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
+
 # JSON, not shorthand: the command has spaces, quotes, '=' and '$'.
-overrides="$(python3 -c 'import json, os; print(json.dumps([{"name": "MIGRATE_COMMAND", "value": os.environ["MIGRATE_COMMAND"], "type": "PLAINTEXT"}]))')"
+overrides="$(python3 -c 'import json, os; print(json.dumps([
+  {"name": "MIGRATE_COMMAND", "value": os.environ["MIGRATE_COMMAND"], "type": "PLAINTEXT"},
+  {"name": "MIGRATE_ACTOR", "value": os.environ["MIGRATE_ACTOR"], "type": "PLAINTEXT"}]))')"
 build_id="$(aws codebuild start-build --project-name "$project" --source-location-override "$bucket/$key" \
   --environment-variables-override "$overrides" --query build.id --output text)"
 echo "build: $build_id"

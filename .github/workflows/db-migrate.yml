@@ -17,9 +17,11 @@ name: DB migrate (Reusable)
 #     with:
 #       env: stage
 #       ref: ${{ github.event.workflow_run.head_sha }}
-#       migrate-command: ./scripts/migrate.sh
+#       service: rbac              # packaged runner: ./.korz-migrate/migrate.sh --service rbac
 #     secrets:
 #       AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+#
+# A caller that still has its own runner passes migrate-command instead (until it adopts the shared one).
 
 on:
   workflow_call:
@@ -32,11 +34,16 @@ on:
         required: true
         type: string
         description: 'Commit whose migrations run (github.event.workflow_run.head_sha)'
+      service:
+        required: false
+        type: string
+        default: ''
+        description: 'Service name for the shared runner (^[a-z]+$): the default command is ./.korz-migrate/migrate.sh --service <name>'
       migrate-command:
         required: false
         type: string
-        default: './scripts/migrate.sh'
-        description: 'Run with bash -c in the build, in the unpacked source; DB_* PGPASSWORD DATABASE_URL are set there'
+        default: ''
+        description: 'Overrides the default command; run with bash -c in the build, in the unpacked source; DB_* PGPASSWORD DATABASE_URL are set there'
       aws-region:
         required: false
         type: string
@@ -52,6 +59,12 @@ jobs:
       id-token: write
       contents: read
     timeout-minutes: 25
+    # One migrate per env and repo at a time. A running migrate is never cancelled. GitHub keeps one pending run per
+    # group and cancels an older pending one when a newer arrives; that cancelled deploy fails (red, no partial state).
+    # Accepted (design 3).
+    concurrency:
+      group: db-migrate-${{ inputs.env }}-${{ github.repository }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,5 +87,6 @@ jobs:
       - name: Migrate inside korz-${{ inputs.env }}-db-migrate
         env:
           DB_ENV: ${{ inputs.env }}
+          DB_SERVICE: ${{ inputs.service }}
           MIGRATE_COMMAND: ${{ inputs.migrate-command }}
         run: bash .central-workflows/scripts/db-migrate.sh
