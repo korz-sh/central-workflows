@@ -17,7 +17,7 @@ name: DB migrate (Reusable)
 #     with:
 #       env: stage
 #       ref: ${{ github.event.workflow_run.head_sha }}
-#       service: rbac              # packaged runner: ./.korz-migrate/migrate.sh --service rbac
+#       service: rbac              # packaged runner: bash ./.korz-migrate/migrate.sh --service rbac
 #     secrets:
 #       AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN_STAGING }}
 #
@@ -38,7 +38,7 @@ on:
         required: false
         type: string
         default: ''
-        description: 'Service name for the shared runner (^[a-z]+$): the default command is ./.korz-migrate/migrate.sh --service <name>'
+        description: 'Service name for the shared runner (^[a-z]+$): the default command is bash ./.korz-migrate/migrate.sh --service <name>'
       migrate-command:
         required: false
         type: string
