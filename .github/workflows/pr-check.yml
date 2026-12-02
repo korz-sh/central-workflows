@@ -232,6 +232,9 @@ jobs:
       - name: db-migrate uploads, starts, waits and fails unless SUCCEEDED
         run: bash tests/db-migrate.test.sh
 
+      - name: "Migrations lint: every spec scenario as a fixture (db-migration-lint)"
+        run: bash tests/migrations-lint.test.sh
+
       - name: No workflow prints a Lambda environment
         run: bash tests/lambda-env-not-logged.test.sh
 
