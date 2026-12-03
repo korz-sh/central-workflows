@@ -13,7 +13,7 @@ set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: schema-diff.sh <a.sql> <b.sql>" >&2; exit 2; }
 
-NOISE='^(--|\\restrict( |$)|\\unrestrict( |$)|SET [a-z_]+ = |SELECT pg_catalog\.set_config\(|[[:space:]]*$)'
+NOISE='^(--|\\restrict( |$)|\\unrestrict( |$)|SET [a-z_]+ = |SELECT pg_catalog\.set_config\(|ALTER TABLE ONLY [^ ]+ ALTER COLUMN [^ ]+ SET \(pg_attver=[0-9]+\);|[[:space:]]*$)'
 
 normalize() {
   local rc=0

@@ -71,5 +71,23 @@ else fail "identical: rc=$rc out=$out"; fi
 bash "$NORM" "$W/a3.sql" >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 2 ]; then ok "one argument: usage error, exit 2"; else fail "usage exit $rc"; fi
 
+# 6. Server-stamped pg_attver (PostgreSQL writes it on ALTER COLUMN; live has it, from-zero does not): 0 differences.
+#    A real column option (SET (n_distinct=...)) is still a difference, so it must not be swallowed.
+cat > "$W/a6.sql" <<'SQL'
+CREATE TABLE public.t (id integer NOT NULL, u integer);
+SQL
+cat > "$W/b6.sql" <<'SQL'
+CREATE TABLE public.t (id integer NOT NULL, u integer);
+ALTER TABLE ONLY public.t ALTER COLUMN u SET (pg_attver=2);
+SQL
+out="$(bash "$NORM" "$W/a6.sql" "$W/b6.sql")"; rc=$?
+if [ "$rc" -eq 0 ] && grep -qx 'schema-diff: 0 differences' <<<"$out"; then ok "pg_attver stamp: 0 differences, exit 0"
+else fail "pg_attver stamp: rc=$rc out=$out"; fi
+printf 'CREATE TABLE public.t (id integer NOT NULL, u integer);\nALTER TABLE ONLY public.t ALTER COLUMN u SET (n_distinct=5);\n' > "$W/b6b.sql"
+out="$(bash "$NORM" "$W/a6.sql" "$W/b6b.sql")"; rc=$?
+if [ "$rc" -eq 1 ] && grep -qx 'schema-diff: 1 differences' <<<"$out" && grep -q 'n_distinct=5' <<<"$out"; then
+  ok "real SET (n_distinct=...) column option: 1 difference, not swallowed"
+else fail "n_distinct option swallowed or miscounted: rc=$rc out=$out"; fi
+
 echo
 [ "$fails" -eq 0 ] && echo "all schema-diff cases passed" || { echo "$fails case(s) failed"; exit 1; }
