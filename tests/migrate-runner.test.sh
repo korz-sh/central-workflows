@@ -185,6 +185,17 @@ if [ "$RC" -eq 0 ] && grep -q 'pending 001_a' <<<"$OUT" && [ -z "$(exists $D a)"
   ok "R11 dry run: reports pending, applies nothing"
 else fail "R11 rc=$RC out=$OUT"; fi
 
+# ---- R13 dry run after a partial apply: the summary counts what the per-file lines say ----
+D=r13; newdb $D; M="$W/r13"
+mig "$M" 001_a.sql $'CREATE TABLE a(x int);\n'
+runmig $D "$M"; [ "$RC" -eq 0 ] || fail "R13 setup rc=$RC $OUT"
+mig "$M" 002_b.sql $'CREATE TABLE b(x int);\n'
+runmig $D "$M" --dry-run
+if [ "$RC" -eq 0 ] && grep -qx 'dry-run applied 001_a' <<<"$OUT" && grep -qx 'dry-run pending 002_b' <<<"$OUT" \
+  && grep -q 'applied=1 pending=1 total=1' <<<"$OUT" && [ -z "$(exists $D b)" ]; then
+  ok "R13 dry run after partial apply: summary says applied=1 pending=1 total=1, nothing applied"
+else fail "R13 rc=$RC out=$OUT"; fi
+
 # ---- R12 psql meta-command ----
 D=r12; newdb $D; M="$W/r12"
 mig "$M" 001_a.sql $'CREATE TABLE a(x int);\n\\! true\n'

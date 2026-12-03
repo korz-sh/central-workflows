@@ -1,0 +1,1 @@
+ALTER TABLE t ADD CONSTRAINT "ck_t_u" CHECK (u > 0);

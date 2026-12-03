@@ -30,7 +30,9 @@ DESTRUCTIVE = [
     (re.compile(r"\bRENAME\b", re.I), "RENAME"),
     (re.compile(r"\bALTER\s+COLUMN\s+\w+\s+(?:SET\s+DATA\s+)?TYPE\b", re.I), "ALTER COLUMN ... TYPE"),
     (re.compile(r"\bSET\s+NOT\s+NULL\b", re.I), "SET NOT NULL"),
-    (re.compile(r"\bADD\s+CONSTRAINT\s+\w+\s+(?:FOREIGN\s+KEY|CHECK)\b", re.I), "ADD CONSTRAINT ... FOREIGN KEY|CHECK"),
+    # Name optional, quoted or not (mask() keeps a quoted name as "___"). Unnamed `ADD FOREIGN KEY` is the same validating add.
+    (re.compile(r'\bADD\s+(?:CONSTRAINT\s+(?:\w+|"[^"\n]*")\s+)?(?:FOREIGN\s+KEY|CHECK)\b', re.I),
+     "ADD CONSTRAINT ... FOREIGN KEY|CHECK"),
 ]
 NOT_VALID = re.compile(r"\bNOT\s+VALID\b", re.I)
 
@@ -75,6 +77,15 @@ def mask(text: str) -> tuple[str, list[bool]]:
                     break
                 j += 1
             blank(i, j)
+            if c == '"':
+                # A quoted identifier is a name, not a literal: keep the quotes and a filler so
+                # `ADD CONSTRAINT "FK_x" FOREIGN KEY` still parses. The filler cannot spell a keyword.
+                out[i] = '"'
+                if j - 1 > i and text[j - 1] == '"':
+                    out[j - 1] = '"'
+                for k in range(i + 1, j - 1):
+                    if out[k] != "\n":
+                        out[k] = "_"
             i = j
             continue
         if c == "$" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
@@ -157,7 +168,7 @@ def check_added(rel: str, text: str, base_names: set[str]) -> list[str]:
         labels = []
         for rx, label in DESTRUCTIVE:
             if rx.search(seg):
-                if label.startswith("ADD CONSTRAINT") and NOT_VALID.search(seg):
+                if label.startswith("ADD ") and NOT_VALID.search(seg):
                     continue
                 labels.append(label)
         if not labels:

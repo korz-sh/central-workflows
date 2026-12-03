@@ -183,10 +183,18 @@ SQL
     printf ";\n"
   fi
 
-  tpl <<'SQL'
+  if [ "$mode" = dry ]; then
+    # A dry run executes nothing, so korz_mig_done is empty: count the files the per-file lines call applied
+    # (history row with the file's checksum), not the ones this run executed.
+    tpl <<'SQL'
+SELECT 'korz-migrate @SVC@: applied=' || (SELECT count(*) FROM korz_mig_files f JOIN "__@SVC@_migrations_history" h ON h."MigrationId" = f.id AND h.checksum = f.checksum) || ' pending=' || (SELECT count(*) FROM korz_mig_files f WHERE NOT EXISTS (SELECT 1 FROM "__@SVC@_migrations_history" h WHERE h."MigrationId" = f.id)) || ' total=' || (SELECT count(*) FROM "__@SVC@_migrations_history");
+SQL
+    echo "ROLLBACK;"
+  else
+    tpl <<'SQL'
 SELECT 'korz-migrate @SVC@: applied=' || (SELECT count(*) FROM korz_mig_done) || ' pending=' || (SELECT count(*) FROM korz_mig_files f WHERE NOT EXISTS (SELECT 1 FROM "__@SVC@_migrations_history" h WHERE h."MigrationId" = f.id)) || ' total=' || (SELECT count(*) FROM "__@SVC@_migrations_history");
 SQL
-  if [ "$mode" = dry ]; then echo "ROLLBACK;"; fi
+  fi
   if [ "$mode" = baseline ]; then echo "COMMIT;"; fi
 } > "$sql"
 
