@@ -46,6 +46,12 @@ on:
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
+      # aws-multi-account S2.8: the tooling account's korz-ci-build. When set,
+      # the image goes to the tooling registry (amazon-ecr-login returns the
+      # assumed role's registry); unset, today's staging build. Both build for
+      # staging, so the fallback is not a prod-to-staging downgrade.
+      AWS_ROLE_ARN_BUILD:
+        required: false
       GH_PAT:
         required: false
     outputs:
@@ -124,7 +130,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_BUILD || secrets.AWS_ROLE_ARN_STAGING }}
           aws-region: ${{ inputs.aws-region }}
 
       # FROM lines on public.ecr.aws (lambda/python, docker/library/*) are pulled

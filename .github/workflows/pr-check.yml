@@ -228,6 +228,8 @@ jobs:
 
       - name: deploy-lambda computes the ECR registry without Docker
         run: bash tests/ecr-registry.test.sh
+      - name: build role (tooling or staging)
+        run: bash tests/build-role.test.sh
 
       - name: db-migrate uploads, starts, waits and fails unless SUCCEEDED
         run: bash tests/db-migrate.test.sh
