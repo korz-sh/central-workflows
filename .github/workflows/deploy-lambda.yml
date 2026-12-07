@@ -80,9 +80,24 @@ on:
         type: boolean
         default: false
         description: 'Create a git -prod release tag after prod deploy'
+      image-registry:
+        required: false
+        type: string
+        default: ''
+        description: >-
+          aws-multi-account S2.9: registry host of the tooling account. Set, the
+          staging deploy goes through two hops (AWS_ROLE_ARN_DEPLOY_HUB, then
+          AWS_ROLE_ARN_STAGING) and pulls from this registry. Empty: today's path.
+      image-digest:
+        required: false
+        type: string
+        default: ''
+        description: 'sha256:... of the built image. Set, the staging deploy pins it instead of :latest.'
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
+      AWS_ROLE_ARN_DEPLOY_HUB:
+        required: false
       AWS_ROLE_ARN_PROD:
         required: true
 
@@ -107,7 +122,17 @@ jobs:
       - name: Configure AWS credentials (staging)
         uses: aws-actions/configure-aws-credentials@v6
         with:
+          role-to-assume: ${{ inputs.image-registry != '' && secrets.AWS_ROLE_ARN_DEPLOY_HUB || secrets.AWS_ROLE_ARN_STAGING }}
+          aws-region: ${{ inputs.aws-region-staging }}
+
+      # Second hop (S2.9): tooling's korz-deploy-stage may only assume the
+      # staging deploy role, which trusts it (ci-oidc trusted_role_arns).
+      - name: hop
+        if: inputs.image-registry != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+          role-chaining: true
           aws-region: ${{ inputs.aws-region-staging }}
 
       # Sólo se usa `outputs.registry`. amazon-ecr-login hacía `docker login`,
@@ -115,25 +140,31 @@ jobs:
       # queda igual para no tocar `steps.login-ecr.outputs.registry`.
       - name: ECR registry
         id: login-ecr
+        env:
+          IMAGE_REGISTRY: ${{ inputs.image-registry }}
         run: |
           set -euo pipefail
-          echo "registry=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com" >> "$GITHUB_OUTPUT"
+          echo "registry=${IMAGE_REGISTRY:-$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com}" >> "$GITHUB_OUTPUT"
 
       - name: Update Lambda function (staging)
         env:
           LAMBDA_FUNCTION: ${{ vars.LAMBDA_FUNCTION_STAGING }}
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPO: ${{ inputs.ecr-repo }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+          REGION: ${{ inputs.aws-region-staging }}
         run: |
           if [ -z "$LAMBDA_FUNCTION" ]; then
             echo "⚠️  LAMBDA_FUNCTION_STAGING not set"
             exit 1
           fi
-          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr-repo }}:latest"
+          if [ -n "$IMAGE_DIGEST" ]; then IMAGE_URI="$REGISTRY/$ECR_REPO@$IMAGE_DIGEST"; else IMAGE_URI="$REGISTRY/$ECR_REPO:latest"; fi
           # --query: the full answer is the function configuration, Environment.Variables
           # (the database password) included, and it went to the job log (CWE-532).
           aws lambda update-function-code \
             --function-name $LAMBDA_FUNCTION \
             --image-uri $IMAGE_URI \
-            --region ${{ inputs.aws-region-staging }} \
+            --region $REGION \
             --query LastUpdateStatus --output text
           echo "✅ Lambda updated: $IMAGE_URI"
 
