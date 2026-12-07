@@ -148,6 +148,17 @@ assert run["env"]["DB_SERVICE"] == "${{ inputs.service }}", run["env"]
 assert not [s for s in steps if "docker" in (s.get("run") or "") + str(s.get("uses"))]
 PY
 
+X="DB_ENV=prod DB_SERVICE=rbac"; runx SUCCEEDED
+if [ "$RC" -eq 0 ] && grep -q -- "start-build --project-name korz-prod-db-migrate --source-location-override korz-prod-db-migrate-000000000000/rbac-api/42-2.zip" "$STUB_DIR/calls"; then
+  ok "env prod targets korz-prod-db-migrate and its bucket"
+else fail "prod env rc=$RC calls=$(cat "$STUB_DIR/calls" 2>/dev/null) out=$OUT"; fi
+
+for bad in production dev "stage;x" "" "Prod"; do
+  X="DB_ENV=$bad DB_SERVICE=rbac"; runx SUCCEEDED
+  if [ "$RC" -eq 2 ] && [ ! -s "$STUB_DIR/calls" ]; then ok "env '$bad' refused before any AWS call"
+  else fail "env '$bad' rc=$RC calls=$(cat "$STUB_DIR/calls" 2>/dev/null) out=$OUT"; fi
+done
+
 grep -nE '^[^#]*\bdocker\b' "$SCRIPT" && fail "the script calls docker" || ok "no docker in the script"
 
 [ "$fails" -eq 0 ] && echo "all db-migrate cases passed" || { echo "$fails case(s) failed"; exit 1; }

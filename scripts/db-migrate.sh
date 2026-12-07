@@ -13,7 +13,9 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-: "${DB_ENV:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
+# Exactly the two envs that have a korz-<env>-db-migrate project: a typo must not name a project (or a bucket) at all.
+case "${DB_ENV:-}" in stage | prod) ;; *) echo "::error::env must be stage or prod"; exit 2 ;; esac
 if [ -z "${MIGRATE_COMMAND:-}" ]; then
   if ! [[ "${DB_SERVICE:-}" =~ ^[a-z]+$ ]]; then
     echo "::error::no migrate command: set the service input (^[a-z]+\$) or migrate-command"; exit 2
