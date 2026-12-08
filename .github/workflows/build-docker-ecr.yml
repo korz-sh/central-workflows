@@ -43,6 +43,14 @@ on:
         type: string
         default: 'us-east-2'
         description: 'Region of the CodeArtifact domain. Ignored when codeartifact-domain is empty.'
+      runner-labels:
+        required: false
+        type: string
+        default: ''
+        description: >-
+          JSON runner label(s) for the build job, e.g. '"ubicloud-standard-2"'
+          (ci-cost-reduction). Empty: today's routing (CodeBuild project, then
+          KORZ_BUILD_RUNNER_LABELS).
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
@@ -113,7 +121,7 @@ jobs:
     # NO evalúa ${{ }} dentro de valores de variables, así que el formato se
     # arma acá con format(). Sin esa var, KORZ_BUILD_RUNNER_LABELS como
     # siempre, y sin ninguna, ubuntu-latest.
-    runs-on: ${{ (github.event.repository.private == false || vars.KORZ_RUNNER_BACKEND == 'github') && 'ubuntu-latest' || vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
+    runs-on: ${{ inputs.runner-labels != '' && fromJSON(inputs.runner-labels) || (github.event.repository.private == false || vars.KORZ_RUNNER_BACKEND == 'github') && 'ubuntu-latest' || vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
     permissions:
       contents: write
       id-token: write
