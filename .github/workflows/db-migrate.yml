@@ -58,7 +58,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    timeout-minutes: 25
+    timeout-minutes: 40 # + up to 15 min waking staging
     # One migrate per env and repo at a time. A running migrate is never cancelled. GitHub keeps one pending run per
     # group and cancels an older pending one when a newer arrives; that cancelled deploy fails (red, no partial state).
     # Accepted (design 3).
@@ -83,6 +83,22 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ inputs.aws-region }}
+
+      # Staging sleeps at night (korz-root openspec 2026-12-08-staging-private-and-sleep): wake it for
+      # 60 min and wait for RDS before touching anything. 15 min deadline; its failure fails the job.
+      - name: Wake staging
+        if: inputs.env == 'stage'
+        env:
+          REASON: deploy ${{ github.repository }}@${{ github.sha }}
+        run: |
+          set -euo pipefail
+          payload=$(printf '{"action":"wake","hold_minutes":60,"reason":"%s"}' "$REASON")
+          err=$(aws lambda invoke --function-name korz-stage-sleeper --cli-binary-format raw-in-base64-out \
+            --payload "$payload" --query FunctionError --output text "$RUNNER_TEMP/wake.json")
+          [ "$err" = "None" ] || { echo "::error::korz-stage-sleeper failed to wake staging: $err"; exit 1; }
+          rc=0; timeout 900 aws rds wait db-instance-available --db-instance-identifier korz-stage || rc=$?
+          [ "$rc" = 0 ] || { echo "::error::RDS korz-stage not available after 15 min (exit $rc)"; exit "$rc"; }
+          echo "staging awake"
 
       - name: Migrate inside korz-${{ inputs.env }}-db-migrate
         env:

@@ -234,6 +234,8 @@ jobs:
         run: bash tests/build-runner.test.sh
       - name: deploy-lambda two-hop tooling path
         run: bash tests/deploy-hub.test.sh
+      - name: staging deploys wake staging first (sleeper)
+        run: bash tests/stage-wake.test.sh
 
       - name: db-migrate uploads, starts, waits and fails unless SUCCEEDED
         run: bash tests/db-migrate.test.sh
