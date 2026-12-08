@@ -230,6 +230,8 @@ jobs:
         run: bash tests/ecr-registry.test.sh
       - name: build role (tooling or staging)
         run: bash tests/build-role.test.sh
+      - name: build runner input (Ubicloud pilot)
+        run: bash tests/build-runner.test.sh
       - name: deploy-lambda two-hop tooling path
         run: bash tests/deploy-hub.test.sh
 
