@@ -131,7 +131,8 @@ d = yaml.safe_load(open(sys.argv[1]))
 call = (d.get(True) or d["on"])["workflow_call"]
 assert set(call["inputs"]) == {"env", "ref", "service", "migrate-command", "aws-region"}, call["inputs"]
 assert call["inputs"]["service"]["default"] == "" and call["inputs"]["migrate-command"]["default"] == ""
-assert list(call["secrets"]) == ["AWS_ROLE_ARN"]
+assert set(call["secrets"]) == {"AWS_ROLE_ARN", "AWS_ROLE_ARN_HUB"}, call["secrets"]
+assert call["secrets"]["AWS_ROLE_ARN"]["required"] is True and call["secrets"]["AWS_ROLE_ARN_HUB"]["required"] is False
 (job,) = d["jobs"].values()
 assert job["runs-on"] == "${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '\"korz-cloud-utility\"') }}", job["runs-on"]
 assert job["timeout-minutes"] == 40
