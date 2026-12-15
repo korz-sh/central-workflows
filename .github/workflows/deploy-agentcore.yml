@@ -66,8 +66,11 @@ on:
         default: 'stage'
         description: 'stage o prod'
     secrets:
+      # Optional so a prod-only caller (korz-agents deploy-prod.yml, prod-provisioning 2.9) can omit it:
+      # GitHub rejects a call that leaves out a required secret. stage still needs it; the `target`
+      # step fails before any AWS call when it is empty.
       AWS_ROLE_ARN_STAGING:
-        required: true
+        required: false
       AWS_ROLE_ARN_DEPLOY_HUB:
         required: false
       KORZ_RELEASE_ROLE_ARN:
@@ -92,6 +95,7 @@ jobs:
     env:
       HAS_DEPLOY_HUB: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB != '' }}
       HAS_PROD_ROLES: ${{ secrets.KORZ_RELEASE_ROLE_ARN != '' && secrets.KORZ_PROD_DEPLOY_ROLE_ARN != '' }}
+      HAS_STAGING_ROLE: ${{ secrets.AWS_ROLE_ARN_STAGING != '' }}
 
     steps:
       # Sin llamadas a AWS: decide el destino antes de asumir ningún rol.
@@ -103,6 +107,12 @@ jobs:
           set -euo pipefail
           case "$TARGET" in
             stage)
+              # The staging role is optional at the call level (prod callers omit it); stage needs it,
+              # with or without the hub (the hub hop chains into it).
+              if [ "$HAS_STAGING_ROLE" != "true" ]; then
+                echo "::error::deploy-target stage necesita AWS_ROLE_ARN_STAGING. No se tocó AWS."
+                exit 1
+              fi
               echo "deploy-target: stage"
               ;;
             prod)
@@ -472,6 +482,6 @@ jobs:
             -H 'Content-Type: application/json; charset=utf-8' \
             --data-binary @/tmp/slack.json)
           if [ "$(printf '%s' "$RESP" | jq -r '.ok')" != "true" ]; then
-            echo "::error::Slack rechazo el aviso: $(printf '%s' "$RESP" | jq -r '.error // "respuesta ilegible"')"
+            echo "::error::Slack rechazo el aviso: $(printf '%s' "$RESP" | jq -r '.error // \"respuesta ilegible\"')"
             exit 1
           fi
