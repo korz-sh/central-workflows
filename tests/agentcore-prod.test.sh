@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # deploy-agentcore.yml (prod-provisioning 2.5, design 15): `deploy-target` (stage|prod, default stage).
-# stage keeps the S2.10 path (optional AWS_ROLE_ARN_DEPLOY_HUB -> AWS_ROLE_ARN_STAGING) and wakes staging.
+# stage keeps the S2.10 path (optional AWS_ROLE_ARN_DEPLOY_HUB -> AWS_ROLE_ARN_STAGING) and wakes staging;
+# AWS_ROLE_ARN_STAGING is optional at the call level (2.9 prod-only callers) but stage fails without it.
 # prod assumes KORZ_RELEASE_ROLE_ARN then role-chains into KORZ_PROD_DEPLOY_ROLE_ARN; with either prod
 # secret empty it fails before any AWS call, never falling back to a staging role; it does not wake staging.
 # Static YAML assertions plus the validation and :latest scripts run locally. No AWS.
@@ -37,6 +38,10 @@ check "prod secrets declared optional" \
   '[call["secrets"][k]["required"] for k in ("KORZ_RELEASE_ROLE_ARN", "KORZ_PROD_DEPLOY_ROLE_ARN")]' "[False, False]"
 check "job env resolves both prod secrets" 'job["env"].get("HAS_PROD_ROLES")' \
   "\${{ secrets.KORZ_RELEASE_ROLE_ARN != '' && secrets.KORZ_PROD_DEPLOY_ROLE_ARN != '' }}"
+check "staging secret optional at call level (prod-only callers omit it, 2.9)" \
+  'call["secrets"]["AWS_ROLE_ARN_STAGING"]["required"]' "False"
+check "job env resolves the staging secret" 'job["env"].get("HAS_STAGING_ROLE")' \
+  "\${{ secrets.AWS_ROLE_ARN_STAGING != '' }}"
 check "the target check is the first step, before any credentials" \
   '(idx("target"), "uses" in steps[0], step("target")["env"]["TARGET"])' "(0, False, '\${{ inputs.deploy-target }}')"
 
@@ -61,13 +66,16 @@ check "no step if: references secrets." '[s.get("name") for s in steps if "secre
 # The target check, run locally: it decides before any AWS call.
 TARGET_SCRIPT="$(q 'step("target")["run"]')"
 vt() { (env -i PATH="$PATH" "$@" bash -c "$TARGET_SCRIPT") >/dev/null 2>&1; echo $?; }
-[ "$(vt TARGET=stage HAS_PROD_ROLES=false HAS_DEPLOY_HUB=false)" = 0 ] && ok "stage, no extra secrets: passes" || fail "stage rejected"
-[ "$(vt TARGET=stage HAS_PROD_ROLES=false HAS_DEPLOY_HUB=true)" = 0 ] && ok "stage with hub: passes" || fail "stage+hub rejected"
-[ "$(vt TARGET=prod HAS_PROD_ROLES=true HAS_DEPLOY_HUB=false)" = 0 ] && ok "prod with both prod secrets: passes" || fail "prod rejected"
-[ "$(vt TARGET=prod HAS_PROD_ROLES=false HAS_DEPLOY_HUB=false)" != 0 ] && ok "prod without the prod secrets: fails before AWS" || fail "prod without secrets passed"
-[ "$(vt TARGET=prod HAS_PROD_ROLES=true HAS_DEPLOY_HUB=true)" != 0 ] && ok "prod with the staging hub secret: fails (stage hop would run)" || fail "prod+hub passed"
+[ "$(vt TARGET=stage HAS_STAGING_ROLE=true HAS_PROD_ROLES=false HAS_DEPLOY_HUB=false)" = 0 ] && ok "stage, no extra secrets: passes" || fail "stage rejected"
+[ "$(vt TARGET=stage HAS_STAGING_ROLE=true HAS_PROD_ROLES=false HAS_DEPLOY_HUB=true)" = 0 ] && ok "stage with hub: passes" || fail "stage+hub rejected"
+[ "$(vt TARGET=stage HAS_STAGING_ROLE=false HAS_PROD_ROLES=false HAS_DEPLOY_HUB=false)" != 0 ] && ok "stage without the staging secret: fails before AWS" || fail "stage without staging secret passed"
+[ "$(vt TARGET=stage HAS_STAGING_ROLE=false HAS_PROD_ROLES=false HAS_DEPLOY_HUB=true)" != 0 ] && ok "stage with hub but no staging secret: fails (hop has no target)" || fail "stage+hub without staging passed"
+[ "$(vt TARGET=prod HAS_STAGING_ROLE=false HAS_PROD_ROLES=true HAS_DEPLOY_HUB=false)" = 0 ] && ok "prod with both prod secrets, no staging secret: passes" || fail "prod rejected"
+[ "$(vt TARGET=prod HAS_STAGING_ROLE=true HAS_PROD_ROLES=true HAS_DEPLOY_HUB=false)" = 0 ] && ok "prod with a staging secret too: passes (never read on prod)" || fail "prod+staging rejected"
+[ "$(vt TARGET=prod HAS_STAGING_ROLE=true HAS_PROD_ROLES=false HAS_DEPLOY_HUB=false)" != 0 ] && ok "prod without the prod secrets: fails before AWS, even with staging" || fail "prod without secrets passed"
+[ "$(vt TARGET=prod HAS_STAGING_ROLE=false HAS_PROD_ROLES=true HAS_DEPLOY_HUB=true)" != 0 ] && ok "prod with the staging hub secret: fails (stage hop would run)" || fail "prod+hub passed"
 for t in production Prod staging "" "prod;x"; do
-  [ "$(vt TARGET="$t" HAS_PROD_ROLES=true HAS_DEPLOY_HUB=false)" != 0 ] && ok "target '$t' refused" || fail "target '$t' passed"
+  [ "$(vt TARGET="$t" HAS_STAGING_ROLE=true HAS_PROD_ROLES=true HAS_DEPLOY_HUB=false)" != 0 ] && ok "target '$t' refused" || fail "target '$t' passed"
 done
 
 LATEST_SCRIPT="$(q 'step("Exigir un tag inmutable")["run"]')"
