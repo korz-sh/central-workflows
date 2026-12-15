@@ -46,8 +46,8 @@ run() {   # $1 step key, rest env -> runs the step's script in $W
 
 run login-ecr IMAGE_REGISTRY=
 [ "$(cat "$W/out")" = "registry=000000000000.dkr.ecr.us-east-2.amazonaws.com" ] && ok "no image-registry: caller account registry" || fail "default registry: $(cat "$W/out")"
-run login-ecr IMAGE_REGISTRY=111111111111.dkr.ecr.us-east-2.amazonaws.com
-[ "$(cat "$W/out")" = "registry=111111111111.dkr.ecr.us-east-2.amazonaws.com" ] && ok "image-registry wins" || fail "image-registry ignored: $(cat "$W/out")"
+run login-ecr IMAGE_REGISTRY=123456789012.dkr.ecr.us-east-2.amazonaws.com
+[ "$(cat "$W/out")" = "registry=123456789012.dkr.ecr.us-east-2.amazonaws.com" ] && ok "image-registry wins" || fail "image-registry ignored: $(cat "$W/out")"
 
 run "Update Lambda function (staging)" LAMBDA_FUNCTION=fn REGISTRY=r.example ECR_REPO=web-api IMAGE_DIGEST= REGION=us-east-2 >/dev/null
 grep -q -- '--image-uri r.example/web-api:latest' "$W/calls" && ok "no digest: :latest as today" || fail "default image uri: $(cat "$W/calls")"
