@@ -482,6 +482,6 @@ jobs:
             -H 'Content-Type: application/json; charset=utf-8' \
             --data-binary @/tmp/slack.json)
           if [ "$(printf '%s' "$RESP" | jq -r '.ok')" != "true" ]; then
-            echo "::error::Slack rechazo el aviso: $(printf '%s' "$RESP" | jq -r '.error // \"respuesta ilegible\"')"
+            echo "::error::Slack rechazo el aviso: $(printf '%s' "$RESP" | jq -r '.error // "respuesta ilegible"')"
             exit 1
           fi
