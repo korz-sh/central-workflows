@@ -56,10 +56,23 @@ on:
         type: number
         default: 300
         description: 'Cuánto esperar a que el runtime llegue a un estado terminal'
+      # prod-provisioning 2.5 (design 15). `stage` es el camino de siempre. `prod` entra por el rol
+      # de release de tooling y salta al rol de deploy de prod; sin esos dos secrets falla ANTES de
+      # tocar AWS. Nunca cae a un rol de staging: un deploy marcado prod que termina en staging es
+      # un deploy que miente.
+      deploy-target:
+        required: false
+        type: string
+        default: 'stage'
+        description: 'stage o prod'
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
       AWS_ROLE_ARN_DEPLOY_HUB:
+        required: false
+      KORZ_RELEASE_ROLE_ARN:
+        required: false
+      KORZ_PROD_DEPLOY_ROLE_ARN:
         required: false
 
 jobs:
@@ -78,12 +91,44 @@ jobs:
     # así que acá se resuelve si vino el secret del hub y el paso `hop` lee esto.
     env:
       HAS_DEPLOY_HUB: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB != '' }}
+      HAS_PROD_ROLES: ${{ secrets.KORZ_RELEASE_ROLE_ARN != '' && secrets.KORZ_PROD_DEPLOY_ROLE_ARN != '' }}
 
     steps:
+      # Sin llamadas a AWS: decide el destino antes de asumir ningún rol.
+      - name: Validar el destino del deploy
+        id: target
+        env:
+          TARGET: ${{ inputs.deploy-target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            stage)
+              echo "deploy-target: stage"
+              ;;
+            prod)
+              if [ "$HAS_PROD_ROLES" != "true" ]; then
+                echo "::error::deploy-target prod necesita KORZ_RELEASE_ROLE_ARN y KORZ_PROD_DEPLOY_ROLE_ARN."
+                echo "::error::No se cae al rol de staging. No se tocó AWS."
+                exit 1
+              fi
+              # El hop de staging corre cuando viene el secret del hub: en prod sería un salto a staging.
+              if [ "$HAS_DEPLOY_HUB" = "true" ]; then
+                echo "::error::deploy-target prod no acepta AWS_ROLE_ARN_DEPLOY_HUB (es el hop de staging)."
+                exit 1
+              fi
+              echo "deploy-target: prod"
+              ;;
+            *)
+              echo "::error::deploy-target '$TARGET' no es stage ni prod."
+              exit 1
+              ;;
+          esac
+
       # Con AWS_ROLE_ARN_DEPLOY_HUB (aws-multi-account S2.10) el deploy entra por
       # el rol hub de tooling y salta al rol de staging (dos hops, igual que
       # deploy-lambda.yml S2.9). Sin ese secret es exactamente el camino de hoy.
       - name: Configure AWS credentials
+        if: inputs.deploy-target == 'stage'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB || secrets.AWS_ROLE_ARN_STAGING }}
@@ -94,6 +139,23 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+          role-chaining: true
+          aws-region: ${{ inputs.aws-region }}
+
+      # prod: rol de release de tooling, después role-chaining al rol de deploy de prod. Sin `||`:
+      # el paso `target` ya garantizó que los dos secrets existen.
+      - name: Configure AWS credentials (prod)
+        if: inputs.deploy-target == 'prod'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.KORZ_RELEASE_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: hop (prod)
+        if: inputs.deploy-target == 'prod'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.KORZ_PROD_DEPLOY_ROLE_ARN }}
           role-chaining: true
           aws-region: ${{ inputs.aws-region }}
 
@@ -155,6 +217,7 @@ jobs:
       # Staging sleeps at night (korz-root openspec 2026-12-08-staging-private-and-sleep): wake it for
       # 60 min and wait for RDS before touching anything. 15 min deadline; its failure fails the job.
       - name: Wake staging
+        if: inputs.deploy-target == 'stage'
         env:
           REASON: deploy ${{ github.repository }}@${{ github.sha }}
         run: |
