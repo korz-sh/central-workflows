@@ -87,7 +87,7 @@ case "$1 $2" in
     esac ;;
   "ecr put-image")
     arg --image-digest "$@" > "$STUB/tagged"; cat "$STUB/tagged" ;;
-  "lambda get-function") echo "111111111111.dkr.ecr.us-east-2.amazonaws.com/web-api@sha256:old$(arg --function-name "$@")" ;;
+  "lambda get-function") echo "123456789012.dkr.ecr.us-east-2.amazonaws.com/web-api@sha256:old$(arg --function-name "$@")" ;;
   "lambda update-function-code") echo InProgress ;;
   "lambda wait") : ;;
   "lambda invoke")
@@ -194,7 +194,7 @@ DP=(FUNCTIONS="fn-a fn-b" REGION=us-east-2)
 runs deploy previous "${DP[@]}"
 [ "$RC" -eq 0 ] && grep -qx "previous=fn-a=sha256:oldfn-a fn-b=sha256:oldfn-b" "$W/s/out" \
   && ok "previous: digest per function, no registry" || fail "previous rc=$RC out=$(cat "$W/s/out") log=$OUT"
-grep -qE '111111111111|dkr\.ecr' <<<"$OUT" && fail "previous step prints the image URI" || ok "previous step prints no account id"
+grep -qE '123456789012|dkr\.ecr' <<<"$OUT" && fail "previous step prints the image URI" || ok "previous step prints no account id"
 runs deploy previous FUNCTIONS="" REGION=us-east-2
 [ "$RC" -ne 0 ] && ok "no lambda-functions (and not promote-only): fails" || fail "empty lambda-functions passed"
 
