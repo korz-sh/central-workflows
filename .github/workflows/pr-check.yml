@@ -257,6 +257,14 @@ jobs:
       - name: No workflow prints a Lambda environment
         run: bash tests/lambda-env-not-logged.test.sh
 
+      # This repo is public: no AWS account id may enter it (security-baseline 8.1, spec GH-1). Fails on any
+      # 12-digit number in a tracked file except the fake ids 000000000000 and 123456789012, naming file:line only.
+      - name: No AWS account id in the tree (GH-1)
+        run: bash scripts/check-account-ids.sh
+
+      - name: "Account-id lint: a planted id fails, fake ids pass (GH-1)"
+        run: bash tests/account-ids.test.sh
+
       - name: Runner routing regression tests
         run: |
           python3 -m venv "$RUNNER_TEMP/routing-tests"
