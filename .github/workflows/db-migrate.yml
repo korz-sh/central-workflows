@@ -51,6 +51,11 @@ on:
     secrets:
       AWS_ROLE_ARN:
         required: true
+      # prod-provisioning 2.4 (design 15): deploy-prod.yml passes the tooling release role here and the
+      # prod deploy role as AWS_ROLE_ARN, so the migrate enters through the hub and role-chains into
+      # prod. Staging callers do not pass it and keep the single AWS_ROLE_ARN step.
+      AWS_ROLE_ARN_HUB:
+        required: false
 
 jobs:
   migrate:
@@ -59,6 +64,9 @@ jobs:
       id-token: write
       contents: read
     timeout-minutes: 40 # + up to 15 min waking staging
+    # A step `if:` cannot read `secrets` (GitHub rejects the whole file), so the hop reads this.
+    env:
+      HAS_HUB: ${{ secrets.AWS_ROLE_ARN_HUB != '' }}
     # One migrate per env and repo at a time. A running migrate is never cancelled. GitHub keeps one pending run per
     # group and cancels an older pending one when a newer arrives; that cancelled deploy fails (red, no partial state).
     # Accepted (design 3).
@@ -81,7 +89,15 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_HUB || secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: hop
+        if: env.HAS_HUB == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-chaining: true
           aws-region: ${{ inputs.aws-region }}
 
       # Staging sleeps at night (korz-root openspec 2026-12-08-staging-private-and-sleep): wake it for

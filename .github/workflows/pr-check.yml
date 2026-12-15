@@ -236,11 +236,17 @@ jobs:
         run: bash tests/deploy-hub.test.sh
       - name: deploy-agentcore two-hop tooling path
         run: bash tests/agentcore-hub.test.sh
+      - name: deploy-agentcore prod target (release role, prod hop, no staging fallback)
+        run: bash tests/agentcore-prod.test.sh
+      - name: deploy-prod release workflow (guard, promote, migrate, deploy, record)
+        run: bash tests/deploy-prod.test.sh
       - name: staging deploys wake staging first (sleeper)
         run: bash tests/stage-wake.test.sh
 
       - name: db-migrate uploads, starts, waits and fails unless SUCCEEDED
         run: bash tests/db-migrate.test.sh
+      - name: db-migrate optional hub role (prod two hops)
+        run: bash tests/db-migrate-hub.test.sh
 
       - name: "Migrations lint: every spec scenario as a fixture (db-migration-lint)"
         run: bash tests/migrations-lint.test.sh

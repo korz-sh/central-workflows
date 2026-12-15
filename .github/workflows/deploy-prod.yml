@@ -1,0 +1,407 @@
+name: Deploy to prod (Reusable)
+
+# prod-provisioning 2.2-2.4 (korz-root openspec 2026-12-01-prod-provisioning, design 6 and 15, A2/A3).
+#
+# The one prod release path. A service repo calls it from a `workflow_dispatch` run on a `release-*`
+# tag with the digest that staging already runs:
+#
+#   guard    no AWS: dispatch + release-* tag + ^sha256:[0-9a-f]{64}$ digest, else fail.
+#   promote  tooling release role: the digest must already be in the TOOLING ECR repo (fail if not);
+#            put-image the same manifest with tag <release-tag>; confirm. No prod ECR, no copy (A2).
+#   migrate  db-migrate.yml env prod, service, no command, no database credential (A3), two hops:
+#            release role (hub) -> prod deploy role.
+#   deploy   release role -> role-chaining into the prod deploy role; each function to
+#            <tooling registry>/<repo>@<digest>, wait, health invoke. AccessDenied on the invoke FAILS
+#            (deploy-lambda.yml's warning escape is not copied: prod is never unverified).
+#   record   step summary: tag, commit, repo, digest, previous digest per function, dispatcher, and the
+#            Free-plan note. Never the account id or the registry host.
+#
+# Caller (service repo, .github/workflows/deploy-prod.yml):
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         image-digest: { required: true, type: string }
+#   jobs:
+#     prod:
+#       uses: korz-sh/central-workflows/.github/workflows/deploy-prod.yml@<full sha>
+#       with:
+#         ecr-repo: web-api
+#         image-digest: ${{ inputs.image-digest }}
+#         lambda-functions: korz-prod-web-api
+#         migrate-service: web
+#       secrets:
+#         KORZ_RELEASE_ROLE_ARN: ${{ secrets.KORZ_RELEASE_ROLE_ARN }}
+#         KORZ_PROD_DEPLOY_ROLE_ARN: ${{ secrets.KORZ_PROD_DEPLOY_ROLE_ARN }}
+#
+# The staging role secret and the old prod role secret are never declared or read here.
+
+on:
+  workflow_call:
+    inputs:
+      ecr-repo:
+        required: true
+        type: string
+        description: 'Repository in the tooling ECR (e.g. web-api)'
+      image-digest:
+        required: true
+        type: string
+        description: 'sha256:<64 hex> already built and tested in staging'
+      lambda-functions:
+        required: false
+        type: string
+        default: ''
+        description: 'Space-separated prod Lambda function names'
+      migrate-service:
+        required: false
+        type: string
+        default: ''
+        description: 'db-migrate.yml service name; empty skips the migrate job'
+      health-path:
+        required: false
+        type: string
+        default: '/health'
+      promote-only:
+        required: false
+        type: boolean
+        default: false
+        description: 'Only tag the digest in tooling (callers that deploy elsewhere, e.g. AgentCore)'
+      aws-region:
+        required: false
+        type: string
+        default: 'us-east-2'
+    secrets:
+      KORZ_RELEASE_ROLE_ARN:
+        required: true
+        description: 'Tooling korz-deploy-release role (GitHub OIDC)'
+      KORZ_PROD_DEPLOY_ROLE_ARN:
+        required: true
+        description: 'Prod deploy role, assumed by role-chaining from the release role'
+    outputs:
+      image-uri:
+        description: 'Tooling digest URI <registry>/<ecr-repo>@<digest>'
+        value: ${{ jobs.promote.outputs.image-uri }}
+
+jobs:
+  guard:
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Release dispatch from a release-* tag with a pinned digest
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+        run: |
+          set -euo pipefail
+          bad=0
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error::prod deploys only run from workflow_dispatch (got '$EVENT_NAME')."; bad=1
+          fi
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "::error::prod deploys only run from a tag (got ref type '$REF_TYPE')."; bad=1
+          fi
+          # Also an ECR tag later: letters, digits, . _ - only.
+          tag_re='^release-[A-Za-z0-9._-]+$'
+          if ! [[ "$REF_NAME" =~ $tag_re ]]; then
+            echo "::error::the tag must be release-<name> (got '$REF_NAME')."; bad=1
+          fi
+          digest_re='^sha256:[0-9a-f]{64}$'
+          if ! [[ "$IMAGE_DIGEST" =~ $digest_re ]]; then
+            echo "::error::image-digest must be sha256:<64 lowercase hex>, never a tag (got '$IMAGE_DIGEST')."; bad=1
+          fi
+          [ "$bad" = 0 ] || exit 1
+          echo "guard ok: $REF_NAME $IMAGE_DIGEST"
+
+  promote:
+    needs: guard
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    permissions:
+      id-token: write
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      image-uri: ${{ steps.tag.outputs.image-uri }}
+      registry: ${{ steps.tag.outputs.registry }}
+      digest: ${{ steps.tag.outputs.digest }}
+    steps:
+      - name: Configure AWS credentials (tooling release role)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.KORZ_RELEASE_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+          # A masked account id would make GitHub drop the registry/image-uri outputs ("may contain
+          # secret"). The scripts below never print the account id or the registry host instead.
+          mask-aws-account-id: false
+
+      - name: Tag the released digest in the tooling registry
+        id: tag
+        env:
+          ECR_REPO: ${{ inputs.ecr-repo }}
+          DIGEST: ${{ inputs.image-digest }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          REGION: ${{ inputs.aws-region }}
+        run: |
+          set -euo pipefail
+          T="${RUNNER_TEMP:-/tmp}"
+
+          # 1. The digest must already be in tooling: it is what staging built, tested and runs.
+          if ! found=$(aws ecr describe-images --repository-name "$ECR_REPO" --image-ids imageDigest="$DIGEST" \
+                 --region "$REGION" --query 'imageDetails[0].imageDigest' --output text 2>"$T/describe-err"); then
+            echo "::error::$DIGEST is not in the tooling repository $ECR_REPO. Nothing was tagged or deployed."
+            cat "$T/describe-err"
+            exit 1
+          fi
+          if [ "$found" != "$DIGEST" ]; then
+            echo "::error::describe-images answered '$found' for $DIGEST."
+            exit 1
+          fi
+
+          # 2. Tag the same manifest <release-tag>. A re-dispatch of the same tag finds it already there.
+          rc=0
+          existing=$(aws ecr describe-images --repository-name "$ECR_REPO" --image-ids imageTag="$RELEASE_TAG" \
+            --region "$REGION" --query 'imageDetails[0].imageDigest' --output text 2>"$T/tag-err") || rc=$?
+          if [ "$rc" = 0 ]; then
+            if [ "$existing" != "$DIGEST" ]; then
+              echo "::error::$ECR_REPO:$RELEASE_TAG already names $existing, not $DIGEST. A release tag is never moved."
+              exit 1
+            fi
+            echo "$ECR_REPO:$RELEASE_TAG already names $DIGEST"
+          elif grep -q ImageNotFoundException "$T/tag-err"; then
+            # Index types too: buildx pushes an OCI index (attestations) for a single-arch build.
+            media_types=(application/vnd.docker.distribution.manifest.v2+json application/vnd.docker.distribution.manifest.list.v2+json
+                         application/vnd.oci.image.manifest.v1+json application/vnd.oci.image.index.v1+json)
+            manifest=$(aws ecr batch-get-image --repository-name "$ECR_REPO" --image-ids imageDigest="$DIGEST" \
+              --accepted-media-types "${media_types[@]}" --region "$REGION" --query 'images[0].imageManifest' --output text)
+            media=$(aws ecr batch-get-image --repository-name "$ECR_REPO" --image-ids imageDigest="$DIGEST" \
+              --accepted-media-types "${media_types[@]}" --region "$REGION" --query 'images[0].imageManifestMediaType' --output text)
+            # --image-digest: ECR refuses the put unless the manifest hashes to exactly this digest.
+            aws ecr put-image --repository-name "$ECR_REPO" --image-tag "$RELEASE_TAG" --image-digest "$DIGEST" \
+              --image-manifest "$manifest" --image-manifest-media-type "$media" --region "$REGION" \
+              --query 'image.imageId.imageDigest' --output text > /dev/null
+          else
+            cat "$T/tag-err"
+            exit "$rc"
+          fi
+
+          # 3. Confirm: the release tag names the released digest.
+          tagged=$(aws ecr describe-images --repository-name "$ECR_REPO" --image-ids imageTag="$RELEASE_TAG" \
+            --region "$REGION" --query 'imageDetails[0].imageDigest' --output text)
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$ECR_REPO:$RELEASE_TAG names '$tagged' after tagging, not $DIGEST."
+            exit 1
+          fi
+
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$REGION.amazonaws.com"
+          {
+            echo "registry=$registry"
+            echo "digest=$DIGEST"
+            echo "image-uri=$registry/$ECR_REPO@$DIGEST"
+          } >> "$GITHUB_OUTPUT"
+          echo "released $ECR_REPO@$DIGEST as $RELEASE_TAG"
+          echo "- promoted \`$ECR_REPO@$DIGEST\` as \`$RELEASE_TAG\` (tooling)" >> "$GITHUB_STEP_SUMMARY"
+
+  # `./` is this repository at the same commit as this file: never @main.
+  migrate:
+    needs: promote
+    if: ${{ !inputs.promote-only && inputs.migrate-service != '' }}
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/db-migrate.yml
+    with:
+      env: prod
+      ref: ${{ github.sha }}
+      service: ${{ inputs.migrate-service }}
+      migrate-command: ''
+      aws-region: ${{ inputs.aws-region }}
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.KORZ_PROD_DEPLOY_ROLE_ARN }}
+      AWS_ROLE_ARN_HUB: ${{ secrets.KORZ_RELEASE_ROLE_ARN }}
+
+  deploy:
+    needs: [promote, migrate]
+    if: ${{ !cancelled() && !inputs.promote-only && needs.promote.result == 'success' && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    permissions:
+      id-token: write
+      contents: read
+    timeout-minutes: 30
+    # One prod deploy per repo at a time; a running one is never cancelled.
+    concurrency:
+      group: deploy-prod-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      previous: ${{ steps.previous.outputs.previous }}
+    steps:
+      - name: Configure AWS credentials (tooling release role)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.KORZ_RELEASE_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: hop
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.KORZ_PROD_DEPLOY_ROLE_ARN }}
+          role-chaining: true
+          aws-region: ${{ inputs.aws-region }}
+
+      # Before anything changes: what each function runs now, digest only (the URI names an account).
+      - name: Record the running digests
+        id: previous
+        env:
+          FUNCTIONS: ${{ inputs.lambda-functions }}
+          REGION: ${{ inputs.aws-region }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FUNCTIONS// /}" ]; then
+            echo "::error::lambda-functions is empty. Pass the prod function names, or promote-only: true."
+            exit 1
+          fi
+          prev=""
+          for fn in $FUNCTIONS; do
+            uri=$(aws lambda get-function --function-name "$fn" --region "$REGION" \
+              --query 'Code.ResolvedImageUri' --output text)
+            d="${uri##*@}"
+            case "$d" in sha256:*) ;; *) d="unknown" ;; esac
+            prev="${prev:+$prev }$fn=$d"
+          done
+          echo "previous=$prev" >> "$GITHUB_OUTPUT"
+          echo "running before this release: $prev"
+
+      # Health check copied from deploy-lambda.yml ("La función responde") WITHOUT its AccessDenied
+      # escape: in prod a deploy nobody verified is a failed deploy.
+      - name: Deploy the digest and check health
+        id: update
+        env:
+          FUNCTIONS: ${{ inputs.lambda-functions }}
+          REGISTRY: ${{ needs.promote.outputs.registry }}
+          ECR_REPO: ${{ inputs.ecr-repo }}
+          DIGEST: ${{ needs.promote.outputs.digest }}
+          REGION: ${{ inputs.aws-region }}
+          HEALTH_PATH: ${{ inputs.health-path }}
+        run: |
+          set -euo pipefail
+          T="${RUNNER_TEMP:-/tmp}"
+          IMAGE_URI="$REGISTRY/$ECR_REPO@$DIGEST"
+
+          payload="$(printf '%s' '{"version":"2.0","rawPath":"'"${HEALTH_PATH}"'","rawQueryString":"","requestContext":{"http":{"method":"GET","path":"'"${HEALTH_PATH}"'","sourceIp":"127.0.0.1","protocol":"HTTP/1.1","userAgent":"deploy-smoke"},"requestId":"deploy-smoke","stage":"$default","apiId":"smoke","domainName":"smoke","accountId":"0","time":"x","timeEpoch":0},"headers":{"host":"localhost"},"isBase64Encoded":false}' | base64 -w0)"
+
+          health() {
+            local fn="$1" invoked=0 status
+            rm -f "$T/respuesta.json" "$T/meta.json" "$T/err.txt"
+            # Up to 5 tries: the first invoke pays the cold start of a fresh image.
+            for intento in 1 2 3 4 5; do
+              if aws lambda invoke \
+                   --function-name "$fn" \
+                   --region "$REGION" \
+                   --payload "$payload" \
+                   --cli-read-timeout 60 \
+                   "$T/respuesta.json" > "$T/meta.json" 2>"$T/err.txt"; then
+                invoked=1
+                break
+              fi
+              if grep -qi "AccessDenied\|not authorized" "$T/err.txt"; then
+                echo "::error::$fn: the prod deploy role cannot invoke the function (lambda:InvokeFunction)."
+                echo "::error::The image is deployed but unverified, so this release FAILS. Fix the role in ci-oidc."
+                exit 1
+              fi
+              echo "$fn: intento $intento falló, reintentando..."
+              if [ -f "$T/err.txt" ]; then cat "$T/err.txt"; fi
+              sleep 5
+            done
+            if [ "$invoked" != 1 ]; then
+              echo "::error::$fn: the health invoke failed 5 times."
+              exit 1
+            fi
+
+            echo "--- $fn respuesta ---"
+            head -c 500 "$T/respuesta.json"
+            echo
+
+            if grep -q '"FunctionError"' "$T/meta.json" 2>/dev/null; then
+              echo "::error::$fn respondió con FunctionError: la imagen no arranca."
+              echo "::error::$(head -c 800 "$T/respuesta.json")"
+              exit 1
+            fi
+            if ! grep -q '"statusCode"' "$T/respuesta.json" 2>/dev/null; then
+              echo "::error::$fn: la respuesta no tiene statusCode: el handler no devolvió una respuesta HTTP."
+              exit 1
+            fi
+            status="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('statusCode',''))" "$T/respuesta.json" 2>/dev/null || echo "")"
+            case "$status" in
+              2*) ;;
+              *)
+                echo "::error::$fn: ${HEALTH_PATH} devolvió ${status:-sin statusCode}, no un 2xx."
+                exit 1
+                ;;
+            esac
+            echo "✅ $fn arranca y responde."
+          }
+
+          for fn in $FUNCTIONS; do
+            # --query: the full answer carries Environment.Variables (CWE-532).
+            aws lambda update-function-code --function-name "$fn" --image-uri "$IMAGE_URI" --region "$REGION" \
+              --query LastUpdateStatus --output text
+            aws lambda wait function-updated --function-name "$fn" --region "$REGION"
+            echo "$fn updated to $ECR_REPO@$DIGEST"
+            health "$fn"
+          done
+
+  record:
+    needs: [guard, promote, migrate, deploy]
+    if: ${{ always() && !inputs.promote-only }}
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Release record
+        id: record
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          DIGEST: ${{ inputs.image-digest }}
+          FUNCTIONS: ${{ inputs.lambda-functions }}
+          MIGRATE_SERVICE: ${{ inputs.migrate-service }}
+          PREVIOUS: ${{ needs.deploy.outputs.previous }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GUARD_RESULT: ${{ needs.guard.result }}
+          PROMOTE_RESULT: ${{ needs.promote.result }}
+          MIGRATE_RESULT: ${{ needs.migrate.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Prod release record"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| release tag | \`$RELEASE_TAG\` |"
+            echo "| commit | \`$COMMIT\` |"
+            echo "| repository | \`$REPO\` |"
+            echo "| digest | \`$DIGEST\` |"
+            echo "| functions | \`${FUNCTIONS:-none}\` |"
+            echo "| migrate service | \`${MIGRATE_SERVICE:-none}\` |"
+            if [ -n "$PREVIOUS" ]; then
+              for p in $PREVIOUS; do
+                echo "| previous digest \`${p%%=*}\` | \`${p#*=}\` |"
+              done
+            else
+              echo "| previous digest | not recorded (deploy did not start) |"
+            fi
+            echo "| dispatched by | \`$TRIGGERING_ACTOR\` (actor \`$ACTOR\`) |"
+            echo "| jobs | guard $GUARD_RESULT, promote $PROMOTE_RESULT, migrate $MIGRATE_RESULT, deploy $DEPLOY_RESULT |"
+            echo
+            echo "> On GitHub Free, \"dispatched from a release-* tag\" is a convention checked by this workflow's guard"
+            echo "> job, not a platform control: the plan has no protected tags or environment reviewers (G6/F10)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "release record written for $RELEASE_TAG"
