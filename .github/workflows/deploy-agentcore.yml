@@ -59,6 +59,8 @@ on:
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
+      AWS_ROLE_ARN_DEPLOY_HUB:
+        required: false
 
 jobs:
   deploy:
@@ -73,9 +75,21 @@ jobs:
     timeout-minutes: 35 # + up to 15 min waking staging
 
     steps:
-      - uses: aws-actions/configure-aws-credentials@v6
+      # Con AWS_ROLE_ARN_DEPLOY_HUB (aws-multi-account S2.10) el deploy entra por
+      # el rol hub de tooling y salta al rol de staging (dos hops, igual que
+      # deploy-lambda.yml S2.9). Sin ese secret es exactamente el camino de hoy.
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB || secrets.AWS_ROLE_ARN_STAGING }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: hop
+        if: secrets.AWS_ROLE_ARN_DEPLOY_HUB != ''
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+          role-chaining: true
           aws-region: ${{ inputs.aws-region }}
 
       # ── 1. Leer el runtime vivo ──────────────────────────────────────────
