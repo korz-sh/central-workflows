@@ -234,6 +234,8 @@ jobs:
         run: bash tests/build-runner.test.sh
       - name: deploy-lambda two-hop tooling path
         run: bash tests/deploy-hub.test.sh
+      - name: deploy-agentcore two-hop tooling path
+        run: bash tests/agentcore-hub.test.sh
       - name: staging deploys wake staging first (sleeper)
         run: bash tests/stage-wake.test.sh
 

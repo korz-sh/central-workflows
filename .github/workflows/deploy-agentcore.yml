@@ -59,6 +59,8 @@ on:
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
+      AWS_ROLE_ARN_DEPLOY_HUB:
+        required: false
 
 jobs:
   deploy:
@@ -71,11 +73,28 @@ jobs:
       id-token: write
       contents: read
     timeout-minutes: 35 # + up to 15 min waking staging
+    # Un `if:` de step no puede leer `secrets` (GitHub rechaza el archivo
+    # entero: "Unrecognized named-value: 'secrets'"). El env del job sí puede,
+    # así que acá se resuelve si vino el secret del hub y el paso `hop` lee esto.
+    env:
+      HAS_DEPLOY_HUB: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB != '' }}
 
     steps:
-      - uses: aws-actions/configure-aws-credentials@v6
+      # Con AWS_ROLE_ARN_DEPLOY_HUB (aws-multi-account S2.10) el deploy entra por
+      # el rol hub de tooling y salta al rol de staging (dos hops, igual que
+      # deploy-lambda.yml S2.9). Sin ese secret es exactamente el camino de hoy.
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB || secrets.AWS_ROLE_ARN_STAGING }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: hop
+        if: env.HAS_DEPLOY_HUB == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+          role-chaining: true
           aws-region: ${{ inputs.aws-region }}
 
       # ── 1. Leer el runtime vivo ──────────────────────────────────────────
