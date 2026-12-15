@@ -41,8 +41,15 @@ PY
 
 [ "$(q 'creds[1].get("name")')" = "hop" ] \
   && ok "hop is the second credentials step" || fail "second credentials step is not hop"
-[ "$(q 'step("hop")["if"]')" = "secrets.AWS_ROLE_ARN_DEPLOY_HUB != ''" ] \
-  && ok "hop only runs with the hub secret" || fail "hop condition: $(q 'step("hop").get("if")')"
+# GitHub rejects the whole workflow file if a step `if:` reads `secrets`
+# ("Unrecognized named-value: 'secrets'"), so the secret is resolved in the
+# job-level env and the hop tests that env var.
+[ "$(q 'job.get("env", {}).get("HAS_DEPLOY_HUB")')" = "\${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB != '' }}" ] \
+  && ok "job env resolves the hub secret" || fail "job env HAS_DEPLOY_HUB: $(q 'job.get("env", {}).get("HAS_DEPLOY_HUB")')"
+[ "$(q 'step("hop")["if"]')" = "env.HAS_DEPLOY_HUB == 'true'" ] \
+  && ok "hop only runs with the hub secret (via job env)" || fail "hop condition: $(q 'step("hop").get("if")')"
+[ "$(q '[s.get("name") for s in job["steps"] if "secrets." in str(s.get("if", ""))]')" = "[]" ] \
+  && ok "no step if: references secrets." || fail "step if: references secrets.: $(q '[s.get("name") for s in job["steps"] if "secrets." in str(s.get("if", ""))]')"
 [ "$(q 'step("hop")["with"]["role-to-assume"]')" = '${{ secrets.AWS_ROLE_ARN_STAGING }}' ] \
   && ok "hop chains into the staging role" || fail "hop role"
 [ "$(q 'step("hop")["with"]["role-chaining"] is True')" = "True" ] \

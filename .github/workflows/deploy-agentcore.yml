@@ -73,6 +73,11 @@ jobs:
       id-token: write
       contents: read
     timeout-minutes: 35 # + up to 15 min waking staging
+    # Un `if:` de step no puede leer `secrets` (GitHub rechaza el archivo
+    # entero: "Unrecognized named-value: 'secrets'"). El env del job sí puede,
+    # así que acá se resuelve si vino el secret del hub y el paso `hop` lee esto.
+    env:
+      HAS_DEPLOY_HUB: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB != '' }}
 
     steps:
       # Con AWS_ROLE_ARN_DEPLOY_HUB (aws-multi-account S2.10) el deploy entra por
@@ -85,7 +90,7 @@ jobs:
           aws-region: ${{ inputs.aws-region }}
 
       - name: hop
-        if: secrets.AWS_ROLE_ARN_DEPLOY_HUB != ''
+        if: env.HAS_DEPLOY_HUB == 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
