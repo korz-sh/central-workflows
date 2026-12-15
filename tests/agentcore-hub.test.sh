@@ -29,8 +29,10 @@ PY
 
 [ "$(q 'call["secrets"]["AWS_ROLE_ARN_DEPLOY_HUB"]["required"]')" = "False" ] \
   && ok "hub secret is optional" || fail "hub secret missing or required"
-[ "$(q 'call["secrets"]["AWS_ROLE_ARN_STAGING"]["required"]')" = "True" ] \
-  && ok "staging secret stays required" || fail "staging secret not required"
+# Optional at the call level since prod-provisioning 2.9 (prod-only callers omit it); stage still
+# requires it in the target step, asserted in tests/agentcore-prod.test.sh.
+[ "$(q 'call["secrets"]["AWS_ROLE_ARN_STAGING"]["required"]')" = "False" ] \
+  && ok "staging secret declared (optional at call level)" || fail "staging secret missing or required"
 
 [ "$(q 'creds[0].get("name")')" = "Configure AWS credentials" ] \
   && ok "first credentials step is 'Configure AWS credentials'" || fail "first credentials step name: $(q 'creds[0].get("name") if creds else None')"
