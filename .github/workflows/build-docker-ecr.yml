@@ -21,8 +21,16 @@ on:
       pass-github-token-build-arg:
         required: false
         type: boolean
-        default: true
-        description: 'Pass GITHUB_ACTOR and GITHUB_TOKEN as Docker build args'
+        default: false
+        description: >-
+          DEPRECATED, kept so existing callers that pass `false` still parse.
+          No GitHub token is passed to the build any more, and `true` fails the
+          job. A build arg is recorded in the image metadata
+          (`docker history --no-trunc`), and docker/build-push-action also
+          writes its args into the job summary and the `*.dockerbuild` build
+          record artifact. An image that needs a GitHub token at build time
+          needs a new BuildKit secret input that passes `github.token` (never
+          a personal token), consumed with `RUN --mount=type=secret`.
       codeartifact-domain:
         required: false
         type: string
@@ -60,8 +68,11 @@ on:
       # staging, so the fallback is not a prod-to-staging downgrade.
       AWS_ROLE_ARN_BUILD:
         required: false
-      GH_PAT:
-        required: false
+      # No GH_PAT. It was an optional secret that became the GITHUB_TOKEN build
+      # arg, and no caller's Dockerfile declares that arg (checked across the
+      # org, t_18d3b661). A caller that still passes `GH_PAT:` is rejected by
+      # GitHub before the job starts, because the secret is not declared here.
+      # None does.
     outputs:
       image-uri:
         description: 'Full ECR image URI with version tag'
@@ -131,6 +142,16 @@ jobs:
 
     timeout-minutes: 30
     steps:
+      # Fail closed instead of silently building without the token the caller
+      # asked for. The input is kept only so `false` keeps parsing.
+      - name: No GitHub token build arg
+        if: inputs.pass-github-token-build-arg
+        run: |
+          echo "::error::pass-github-token-build-arg is deprecated: no GitHub token is passed to the build."
+          echo "::error::A build arg is readable in the image metadata, the job summary and the build record."
+          echo "::error::Drop the input. If the image needs a token, add a BuildKit secret (github.token, never a PAT)."
+          exit 1
+
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
@@ -219,28 +240,23 @@ jobs:
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "📦 Version: ${VERSION}"
 
-      # One step, not two. This used to be the same 15 lines duplicated under
-      # opposite `if:` guards, differing only in whether `build-args` was
-      # present -- so any fix to the tags, the cache scope or the provenance
-      # flag had to be made twice, and once was made in only one of them.
-      #
-      # An empty `build-args` is equivalent to omitting it, so the conditional
-      # collapses into the value instead of the step.
+      # NO `build-args`. This step used to pass GITHUB_ACTOR and
+      # GITHUB_TOKEN=(GH_PAT secret || GITHUB_TOKEN) by default, and no
+      # caller's Dockerfile declared either. build-push-action v6+ also writes
+      # every arg, unmasked, into the job summary and into the `*.dockerbuild`
+      # build record it uploads as an artifact (sec-audit t_b9f4c45c M1). Both
+      # are turned off below, so an arg added here later cannot end up in an
+      # artifact that anyone with read access to the caller repo can download.
       - name: Build and push
         uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_SUMMARY: 'false'
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
         with:
           context: .
           file: ${{ inputs.dockerfile }}
           push: true
           provenance: false
-          # The conditional is on the VALUE, not on the step. A build arg a
-          # Dockerfile does not declare is a buildx warning, never an error, so
-          # passing an empty token to the images that do not need one is safe --
-          # and the callers that set this flag false are exactly the ones whose
-          # Dockerfile never reads it.
-          build-args: |
-            GITHUB_ACTOR=${{ github.actor }}
-            GITHUB_TOKEN=${{ inputs.pass-github-token-build-arg && (secrets.GH_PAT || secrets.GITHUB_TOKEN) || '' }}
           # A SECRET, not a build arg. See the input description: build args a
           # RUN consumed are printed back by `docker history --no-trunc`.
           # Empty when no domain was requested, which is the same as absent.

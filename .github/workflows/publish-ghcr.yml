@@ -86,6 +86,13 @@ jobs:
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v7
+        # Same as build-docker-ecr.yml: build-push-action writes `build-args`
+        # unmasked into the job summary and the uploaded `*.dockerbuild` record
+        # (sec-audit t_b9f4c45c M1), and this workflow accepts build args from
+        # its caller. Today no caller passes any.
+        env:
+          DOCKER_BUILD_SUMMARY: 'false'
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
         with:
           context: .
           file: ${{ inputs.dockerfile }}
