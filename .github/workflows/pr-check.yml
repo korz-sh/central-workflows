@@ -232,6 +232,8 @@ jobs:
         run: bash tests/build-role.test.sh
       - name: no GitHub token reaches a Docker build (no GH_PAT, no token build arg, no build record)
         run: bash tests/build-no-github-token.test.sh
+      - name: build-docker-ecr outputs the pushed digest
+        run: bash tests/build-digest-output.test.sh
       - name: build runner input (Ubicloud pilot)
         run: bash tests/build-runner.test.sh
       - name: deploy-lambda two-hop tooling path

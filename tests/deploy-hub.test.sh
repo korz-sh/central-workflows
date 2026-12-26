@@ -51,7 +51,25 @@ run login-ecr IMAGE_REGISTRY=123456789012.dkr.ecr.us-east-2.amazonaws.com
 
 run "Update Lambda function (staging)" LAMBDA_FUNCTION=fn REGISTRY=r.example ECR_REPO=web-api IMAGE_DIGEST= REGION=us-east-2 >/dev/null
 grep -q -- '--image-uri r.example/web-api:latest' "$W/calls" && ok "no digest: :latest as today" || fail "default image uri: $(cat "$W/calls")"
-run "Update Lambda function (staging)" LAMBDA_FUNCTION=fn REGISTRY=r.example ECR_REPO=web-api IMAGE_DIGEST=sha256:abc REGION=us-east-2 >/dev/null
-grep -q -- '--image-uri r.example/web-api@sha256:abc' "$W/calls" && ok "digest replaces :latest" || fail "digest ignored: $(cat "$W/calls")"
+D=sha256:$(printf 'ab%.0s' $(seq 32))
+run "Update Lambda function (staging)" LAMBDA_FUNCTION=fn REGISTRY=r.example ECR_REPO=web-api IMAGE_DIGEST="$D" REGION=us-east-2 >/dev/null
+grep -q -- "--image-uri r.example/web-api@$D" "$W/calls" && ok "digest replaces :latest" || fail "digest ignored: $(cat "$W/calls")"
+# A malformed digest stops before any aws call (t_c1b8625b). The last one has a
+# valid first line, which is what a per-line grep would have let through.
+for bad in "sha256:abc" "${D}x" "sha256:$(printf 'AB%.0s' $(seq 32))" "$D
+--image-uri r.example/evil:latest"; do
+  if run "Update Lambda function (staging)" LAMBDA_FUNCTION=fn REGISTRY=r.example ECR_REPO=web-api IMAGE_DIGEST="$bad" REGION=us-east-2 >/dev/null; then
+    fail "malformed digest accepted: $(printf '%s' "$bad" | head -c 80)"
+  elif [ -s "$W/calls" ]; then
+    fail "malformed digest still called aws: $(cat "$W/calls")"
+  else
+    ok "malformed digest refused before update-function-code: $(printf '%s' "$bad" | head -1 | cut -c1-24)..."
+  fi
+done
+
+# The notification names what was shipped, not :latest, when a digest is pinned.
+notify="$(q 'next(s for s in job["steps"] if "IMAGE" in (s.get("env") or {}))["env"]["IMAGE"]')"
+[ "$notify" = "\${{ inputs.image-digest != '' && format('{0}@{1}', inputs.ecr-repo, inputs.image-digest) || format('{0}:latest', inputs.ecr-repo) }}" ] \
+  && ok "staging notification shows <repo>@<digest> when pinned" || fail "staging notification image: $notify"
 
 [ "$fails" -eq 0 ] && echo "all deploy-hub cases passed" || { echo "$fails case(s) failed"; exit 1; }

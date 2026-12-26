@@ -173,6 +173,12 @@ jobs:
             echo "⚠️  LAMBDA_FUNCTION_STAGING not set"
             exit 1
           fi
+          # [[ =~ ]] and not grep: grep -x matches per line, so a value with a
+          # newline after a valid first line would pass.
+          if [ -n "$IMAGE_DIGEST" ] && ! [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::image-digest is not sha256:<64 hex>. Nothing deployed."
+            exit 1
+          fi
           if [ -n "$IMAGE_DIGEST" ]; then IMAGE_URI="$REGISTRY/$ECR_REPO@$IMAGE_DIGEST"; else IMAGE_URI="$REGISTRY/$ECR_REPO:latest"; fi
           # --query: the full answer is the function configuration, Environment.Variables
           # (the database password) included, and it went to the job log (CWE-532).
@@ -349,7 +355,8 @@ jobs:
           STATUS: ${{ job.status }}
           SERVICE: ${{ inputs.ecr-repo }}
           LAMBDA: ${{ vars.LAMBDA_FUNCTION_STAGING }}
-          IMAGE: ${{ inputs.ecr-repo }}:latest
+          # What the update step shipped: the digest when the caller pinned one.
+          IMAGE: ${{ inputs.image-digest != '' && format('{0}@{1}', inputs.ecr-repo, inputs.image-digest) || format('{0}:latest', inputs.ecr-repo) }}
           COMMIT_MSG: ${{ github.event.head_commit.message || inputs.trigger-branch }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           SHA: ${{ github.sha }}

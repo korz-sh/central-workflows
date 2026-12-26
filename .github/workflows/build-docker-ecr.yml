@@ -80,6 +80,13 @@ on:
       image-tag:
         description: 'Version tag (e.g. v20260531.123456)'
         value: ${{ jobs.build-and-push.outputs.image-tag }}
+      image-digest:
+        description: >-
+          sha256:... of the manifest this run pushed, as the registry returned
+          it on the push. Unlike both tags it cannot be moved afterwards, so a
+          deploy that pins it (deploy-lambda `image-digest`) ships exactly this
+          build, whatever was pushed under `:latest` since.
+        value: ${{ jobs.build-and-push.outputs.image-digest }}
 
 jobs:
   # Only on `push`. A PR CANNOT run this, and must not.
@@ -139,6 +146,7 @@ jobs:
     outputs:
       image-uri: ${{ steps.meta.outputs.image-uri }}
       image-tag: ${{ steps.meta.outputs.image-tag }}
+      image-digest: ${{ steps.build.outputs.digest }}
 
     timeout-minutes: 30
     steps:
@@ -248,6 +256,9 @@ jobs:
       # are turned off below, so an arg added here later cannot end up in an
       # artifact that anyone with read access to the caller repo can download.
       - name: Build and push
+        # `id` for the `digest` output: with provenance off and one platform it
+        # is the single-arch manifest Lambda accepts by digest.
+        id: build
         uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_SUMMARY: 'false'
