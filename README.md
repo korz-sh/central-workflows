@@ -72,19 +72,26 @@ jobs:
       ecr-repo: my-service           # required — explicit, no derivation
       dockerfile: Dockerfile.lambda  # optional, default: Dockerfile.lambda
       aws-region: us-east-2          # optional, default: us-east-2
-      pass-github-token-build-arg: true  # optional, default: true
       codeartifact-domain: korz          # optional — mint a pip token for the build
       codeartifact-region: us-east-2     # optional, default: us-east-2
     secrets:
       AWS_ROLE_ARN_STAGING: ${{ secrets.AWS_ROLE_ARN_STAGING }}
-      GH_PAT: ${{ secrets.GH_PAT }}  # optional
 ```
+
+No GitHub token reaches the build: there is no `GH_PAT` secret and no
+`GITHUB_TOKEN` build arg. `pass-github-token-build-arg` is deprecated and
+defaults to `false`; `true` fails the job. Build args are readable in the image
+metadata (`docker history --no-trunc`), and build-push-action also writes them
+into the job summary and the uploaded `*.dockerbuild` build record, so both of
+those are turned off. An image that needs a credential at build time takes it
+as a BuildKit secret (`RUN --mount=type=secret`), never as a build arg.
 
 `codeartifact-domain` is empty by default and mints nothing, so the existing
 callers are untouched. Set it when the Dockerfile installs a package published
 to CodeArtifact rather than public PyPI: the token is minted with the role this
-job already assumes, masked, and passed as the `CODEARTIFACT_AUTH_TOKEN` build
-arg. Consume it in an `ARG` — an `ENV` would bake a credential into the image.
+job already assumes, masked, and passed as the BuildKit secret
+`codeartifact_token`. Consume it with
+`RUN --mount=type=secret,id=codeartifact_token`.
 
 **Outputs:** `image-uri`, `image-tag`
 
