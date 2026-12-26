@@ -93,7 +93,10 @@ job already assumes, masked, and passed as the BuildKit secret
 `codeartifact_token`. Consume it with
 `RUN --mount=type=secret,id=codeartifact_token`.
 
-**Outputs:** `image-uri`, `image-tag`
+**Outputs:** `image-uri`, `image-tag`, `image-digest` (the `sha256:...` the push
+returned; pass it to deploy-lambda's `image-digest` so the staging deploy pins
+this build instead of `:latest`. A `workflow_run` deploy gets it from an artifact
+the caller's Build uploads, see identity-api)
 
 ---
 
