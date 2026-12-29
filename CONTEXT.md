@@ -86,6 +86,8 @@ run and zero ever succeeded**, and five of six still have `LAMBDA_FUNCTION_PROD`
 `LAMBDA_FUNCTION_STAGING` — a working prod role would have silently overwritten staging.
 `staging-branch` is `required: true` with **no default** for the same reason: the old `develop`
 default matched no consumer, so staging deploys silently skipped.
+Git flow C4 (korz-root change 2026-12-29-git-flow-develop-master) then removed the `deploy-prod`
+job: deploy-lambda is staging only, and production goes through `deploy-prod.yml`.
 
 **No `cache: true` on any language setup action, anywhere.** `actions/cache` restores with `tar -P`
 (absolute paths) into the workspace and took the checkout with it — `MSBUILD : error MSB1003:
@@ -107,7 +109,7 @@ repeats the note. Consumers run on persistent self-hosted runners where `~/.nuge
   ci-go.yml               162 L  validate + test + coverage + publish-status.
   ci-node.yml             150 L  validate + test + coverage + publish-status.
   build-docker-ecr.yml    155 L  Lambda images. provenance:false (OCI index breaks Lambda).
-  deploy-lambda.yml       229 L  deploy-staging + deploy-prod (prod opt-in, off by default).
+  deploy-lambda.yml       229 L  deploy-staging only (deploy-prod job removed, git flow C4).
   publish-ghcr.yml         66 L  ghcr.io/korz-sh/<image>:latest + :v<date>.
   publish-status.yml      193 L  coverage badge -> korz-sh/korz-status. Skips with no token.
 

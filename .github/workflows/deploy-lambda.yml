@@ -2,6 +2,9 @@ name: Deploy to Lambda (Reusable)
 
 # Caller must use `on: workflow_run` and pass event context as inputs.
 # See each service's deploy.yml for the caller pattern.
+#
+# Staging only. Production is deploy-prod.yml (by digest, tooling release role). The old inline
+# prod job is gone (git flow C4); its inputs stay declared so today's callers still parse.
 
 on:
   workflow_call:
@@ -40,12 +43,15 @@ on:
         # every caller, removes both the hazard and the workaround.
         required: true
         type: string
-        description: "Branch that triggers the staging deploy — the repo's default branch"
+        description: >-
+          Branch that triggers the staging deploy. Today each repo's default branch; `develop`
+          once the repo switches to the git flow (korz-root change
+          2026-12-29-git-flow-develop-master). With `develop`, image-digest is required.
       prod-branch:
         required: false
         type: string
-        # Production is OPT-IN. This defaulted to 'main', and every consumer's
-        # default branch IS main, so every merge attempted a production deploy
+        # Production was OPT-IN here, and nobody ever opted in. This defaulted to 'main', and
+        # every consumer's default branch IS main, so every merge attempted a production deploy
         # that nobody asked for.
         #
         # It never worked, and the way it failed is the point. entitlement-api's
@@ -55,18 +61,16 @@ on:
         # permission, a "prod deploy" would have silently overwritten staging and
         # reported success.
         #
-        # Five of the six consumers still have LAMBDA_FUNCTION_PROD identical to
-        # LAMBDA_FUNCTION_STAGING, so this is not one repo's misconfiguration.
-        #
         # Checked before changing it: across all six consumers, 143 deploy-prod
-        # jobs have run and ZERO have ever succeeded. Nothing depends on the old
-        # default, so this removes a hazard without stopping a real deployment.
+        # jobs have run and ZERO have ever succeeded.
         #
-        # To deploy to production, pass `prod-branch: main` explicitly -- and
-        # make sure AWS_ROLE_ARN_PROD and LAMBDA_FUNCTION_PROD actually name
-        # production first.
+        # Git flow C4 removed that job. The input stays declared because four callers still pass
+        # `prod-branch: ''`, and a caller passing an undeclared input fails to parse. Non-empty
+        # now fails the run (job refuse-prod) instead of deploying anything.
         default: ''
-        description: 'Branch that triggers prod deploy. Empty (default) disables it; set explicitly to opt in.'
+        description: >-
+          DEPRECATED, kept so existing callers still parse. Must be empty: deploy-lambda deploys
+          staging only, and a non-empty value fails the run. Production is deploy-prod.yml.
       aws-region-staging:
         required: false
         type: string
@@ -75,11 +79,14 @@ on:
         required: false
         type: string
         default: 'us-east-1'
+        description: 'DEPRECATED, ignored: deploy-lambda deploys staging only.'
       create-release-tag:
         required: false
         type: boolean
         default: false
-        description: 'Create a git -prod release tag after prod deploy'
+        description: >-
+          DEPRECATED, ignored (identity-api and rbac-api still pass true). It tagged the commit
+          after the production deploy this workflow no longer does.
       image-registry:
         required: false
         type: string
@@ -92,14 +99,19 @@ on:
         required: false
         type: string
         default: ''
-        description: 'sha256:... of the built image. Set, the staging deploy pins it instead of :latest.'
+        description: >-
+          sha256:... of the built image. Set, the staging deploy pins it instead of :latest.
+          Optional while callers still deploy staging from their old default branch (only
+          identity-api passes it today); REQUIRED when staging-branch is develop.
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
       AWS_ROLE_ARN_DEPLOY_HUB:
         required: false
       AWS_ROLE_ARN_PROD:
-        required: true
+        # Every caller still passes it, and passing an undeclared secret fails to parse.
+        required: false
+        description: 'DEPRECATED, unused: deploy-lambda deploys staging only. Callers may stop passing it.'
 
 jobs:
   deploy-staging:
@@ -116,6 +128,31 @@ jobs:
       contents: read
     timeout-minutes: 30 # + up to 15 min waking staging
     steps:
+      # Before any credential: a repo that deploys staging from develop deploys by digest, never
+      # :latest (git flow C4). Callers still on their old default branch keep today's path
+      # (optional digest) until their own switch; they get a notice when they ship :latest.
+      - name: Digest pinned
+        id: digest
+        env:
+          STAGING_BRANCH: ${{ inputs.staging-branch }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+          ECR_REPO: ${{ inputs.ecr-repo }}
+        run: |
+          set -euo pipefail
+          # [[ =~ ]] and not grep: grep -x matches per line, so a value with a
+          # newline after a valid first line would pass.
+          if [ -n "${IMAGE_DIGEST:-}" ] && ! [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::image-digest is not sha256:<64 hex>. Nothing deployed."
+            exit 1
+          fi
+          if [ -z "${IMAGE_DIGEST:-}" ]; then
+            if [ "$STAGING_BRANCH" = develop ]; then
+              echo "::error::staging-branch is develop and image-digest is empty: develop deploys by digest only, never :latest. Pass the digest of this commit's Build. Nothing deployed."
+              exit 1
+            fi
+            echo "::notice::No image-digest: staging gets ${ECR_REPO}:latest. Pass image-digest (required once this repo deploys staging from develop)."
+          fi
+
       - uses: actions/checkout@v7
 
       - name: Configure AWS credentials (staging)
@@ -430,181 +467,22 @@ jobs:
             exit 1
           fi
 
-  deploy-prod:
-    if: inputs.build-conclusion == 'success' && inputs.prod-branch != '' && inputs.trigger-branch == inputs.prod-branch
-    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility. Default
-    # literal porque las variables de la org no llegan a los repos privados
-    # que llaman esto (change 2026-12-01-ci-build-cost, riesgo R1). La imagen
-    # se construye en build-docker-ecr.yml.
+  # STAGING ONLY (git flow stage 1, korz-root change 2026-12-29-git-flow-develop-master, C4).
+  #
+  # There was a `deploy-prod` job here: on `prod-branch` it shipped `<repo>:latest` with
+  # AWS_ROLE_ARN_PROD and tagged the commit. It never succeeded once (see the prod-branch input),
+  # no caller turned it on, and production now has exactly one path: deploy-prod.yml, by digest,
+  # from the tooling release role. A caller that still sets `prod-branch` gets this job instead,
+  # which fails and touches nothing. It is skipped for every caller that leaves it empty.
+  refuse-prod:
+    if: inputs.prod-branch != ''
     runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
-    permissions:
-      id-token: write
-      contents: write
-    timeout-minutes: 15
+    permissions: {}
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Configure AWS credentials (prod)
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
-          aws-region: ${{ inputs.aws-region-prod }}
-
-      # Sólo se usa `outputs.registry`. amazon-ecr-login hacía `docker login`,
-      # que en Fargate no corre; el registry se arma con la cuenta. El id
-      # queda igual para no tocar `steps.login-ecr.outputs.registry`.
-      - name: ECR registry
-        id: login-ecr
-        run: |
-          set -euo pipefail
-          echo "registry=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com" >> "$GITHUB_OUTPUT"
-
-      - name: Update Lambda function (prod)
+      - name: deploy-lambda deploys staging only
         env:
-          LAMBDA_FUNCTION: ${{ vars.LAMBDA_FUNCTION_PROD }}
+          PROD_BRANCH: ${{ inputs.prod-branch }}
         run: |
-          if [ -z "$LAMBDA_FUNCTION" ]; then
-            echo "⚠️  LAMBDA_FUNCTION_PROD not set"
-            exit 1
-          fi
-          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr-repo }}:latest"
-          aws lambda update-function-code \
-            --function-name $LAMBDA_FUNCTION \
-            --image-uri $IMAGE_URI \
-            --region ${{ inputs.aws-region-prod }} \
-            --query LastUpdateStatus --output text
-          echo "✅ Lambda updated: $IMAGE_URI"
-
-      - name: Wait for Lambda to stabilize
-        env:
-          LAMBDA_FUNCTION: ${{ vars.LAMBDA_FUNCTION_PROD }}
-        run: |
-          aws lambda wait function-updated \
-            --function-name $LAMBDA_FUNCTION \
-            --region ${{ inputs.aws-region-prod }}
-          echo "✅ Lambda ready"
-
-      - name: Create release tag
-        if: ${{ inputs.create-release-tag }}
-        run: |
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
-          TAG=$(git describe --tags --always | head -1)
-          # Ver build-docker-ecr.yml: `|| true` mezclaba "el tag ya existe" con
-          # "el push falló". En el camino de PROD, lo segundo en verde significa
-          # creer que hay una release taggeada que no está.
-          if git rev-parse -q --verify "refs/tags/${TAG}-prod" >/dev/null; then
-            echo "el tag ${TAG}-prod ya existe — no se re-taggea"
-          else
-            git tag -a "${TAG}-prod" -m "Prod release: ${TAG}"
-            git push origin "${TAG}-prod"
-          fi
-
-      # Mismo canal y mismo formato que staging (KOR-374): #korz-deploys en
-      # Slack, privado. Un deploy a prod y uno a staging se leen juntos a
-      # proposito — lo que cambia es el titulo, no el canal, y asi "que se
-      # desployo hoy" es una sola lectura.
-      - name: Leer el token de Slack (SSM)
-        id: slack
-        if: always()
-        continue-on-error: true
-        # Sin `|| echo ""`: tragarse el exit code es exactamente lo que dejo
-        # muerta la notificacion anterior. `continue-on-error` ya dice que el
-        # paso es opcional, y un SSM sin parametro queda VISIBLE en rojo.
-        run: |
-          set -euo pipefail
-          TOKEN=$(aws ssm get-parameter \
-            --name /korz/slack-bot-token \
-            --with-decryption --query 'Parameter.Value' --output text \
-            --region us-east-1)
-          echo "::add-mask::$TOKEN"
-          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
-
-      - name: "Avisar a #korz-deploys (prod)"
-        if: always() && steps.slack.outputs.token != ''
-        continue-on-error: true
-        # Todo por `env`, nada interpolado dentro del script: el mensaje de
-        # commit lo escribe quien mando el push y `${{ }}` lo pegaria como
-        # texto del shell.
-        env:
-          TOKEN: ${{ steps.slack.outputs.token }}
-          # C0C0KAX1TN1 es #korz-deploys. Va el ID y no el nombre: renombrar el
-          # canal no debe romper el aviso de los 15 repos a la vez.
-          CHANNEL: C0C0KAX1TN1
-          STATUS: ${{ job.status }}
-          SERVICE: ${{ inputs.ecr-repo }}
-          LAMBDA: ${{ vars.LAMBDA_FUNCTION_PROD }}
-          IMAGE: ${{ inputs.ecr-repo }}:latest
-          COMMIT_MSG: ${{ github.event.head_commit.message || inputs.trigger-branch }}
-          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
-          SHA: ${{ github.sha }}
-          ACTOR: ${{ github.actor }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          # Primera línea nada más: un commit con cuerpo largo estiraba el
-          # mensaje hasta ocupar la pantalla, y el resto ya está en el link.
-          MSG="$(printf '%s' "$COMMIT_MSG" | head -1 | cut -c1-140)"
-
-          if [ "$STATUS" = "success" ]; then
-            ICON=":sparkles:"; COLOR="#ecb22e"; ESTADO=""
-            TITLE="$SERVICE → producción"
-          else
-            ICON=":rotating_light:"; COLOR="#e01e5a"; ESTADO="  ·  *FALLÓ*"
-            TITLE="$SERVICE → producción FALLÓ"
-          fi
-          # `text` ademas de `blocks`: es lo que Slack muestra en la
-          # notificacion push y lo unico que queda si un bloque no renderiza.
-          # LA BARRA DE COLOR VA EN `attachments`, NO EN `blocks`: es el borde
-          # verde/rojo de la izquierda y es lo que distingue un deploy de un
-          # párrafo gris al scrollear. Con `blocks` sueltos no se puede pintar.
-          #
-          # Y el `text` de nivel raíz NO es sólo la notificación push: con
-          # attachments presentes, Slack lo DIBUJA como una línea extra encima,
-          # duplicando el título. El fallback va en `attachments[].fallback`,
-          # que no se dibuja.
-          jq -n \
-            --arg channel "$CHANNEL" \
-            --arg fallback "$TITLE" \
-            --arg color "$COLOR" \
-            --arg icon "$ICON" \
-            --arg service "$SERVICE" \
-            --arg env "producción" \
-            --arg estado "$ESTADO" \
-            --arg msg "$MSG" \
-            --arg image "$IMAGE" \
-            --arg sha "${SHA:0:7}" \
-            --arg commit_url "$COMMIT_URL" \
-            --arg actor "$ACTOR" \
-            --arg run_url "$RUN_URL" \
-            '{channel: $channel,
-              attachments: [{
-                color: $color,
-                fallback: $fallback,
-                blocks: [
-                  {type: "section",
-                   text: {type: "mrkdwn",
-                          text: "\($icon)  *\($service)*  →  `\($env)`\($estado)\n>\($msg)"}},
-                  {type: "context", elements: [
-                    {type: "image",
-                     image_url: "https://github.com/\($actor).png?size=32",
-                     alt_text: $actor},
-                    {type: "mrkdwn",
-                     text: "*\($actor)* · <\($commit_url)|`\($sha)`> · `\($image)` · <\($run_url)|ver el run>"}
-                  ]}
-                ]}]}' > /tmp/slack.json
-          # LA WEB API DE SLACK CONTESTA HTTP 200 CUANDO FALLA.
-          #
-          # `{"ok":false,"error":"invalid_auth"}` viaja en un 200, asi que
-          # `curl -f` lo deja pasar y el paso queda verde. Un token revocado,
-          # un canal archivado o un bot expulsado se verian exactamente igual
-          # que un aviso entregado. Se mira `.ok`, que es la unica respuesta
-          # honesta que da.
-          RESP=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
-            -H "Authorization: Bearer $TOKEN" \
-            -H 'Content-Type: application/json; charset=utf-8' \
-            --data-binary @/tmp/slack.json)
-          if [ "$(printf '%s' "$RESP" | jq -r '.ok')" != "true" ]; then
-            echo "::error::Slack rechazo el aviso: $(printf '%s' "$RESP" | jq -r '.error // "respuesta ilegible"')"
-            exit 1
-          fi
+          echo "::error::deploy-lambda.yml no longer deploys production (prod-branch is set). Production goes through deploy-prod.yml. Remove prod-branch from this caller."
+          exit 1

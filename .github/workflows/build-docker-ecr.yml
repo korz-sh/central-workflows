@@ -85,15 +85,20 @@ on:
           sha256:... of the manifest this run pushed, as the registry returned
           it on the push. Unlike both tags it cannot be moved afterwards, so a
           deploy that pins it (deploy-lambda `image-digest`) ships exactly this
-          build, whatever was pushed under `:latest` since.
+          build, whatever was pushed under `:latest` since. A caller that deploys
+          staging from develop uploads it as artifact `image-digest` (its deploy
+          runs on workflow_run and cannot read this output); deploy-lambda
+          requires it there, and staging-receipt.yml records it.
         value: ${{ jobs.build-and-push.outputs.image-digest }}
 
 jobs:
   # Only on `push`. A PR CANNOT run this, and must not.
   #
-  # This job assumes an AWS role via OIDC, and the trust policy allows
-  # `repo:korz-sh/*:ref:refs/heads/*` — branch pushes only, so a PR from a fork
-  # or an untrusted branch cannot mint credentials. That restriction is correct
+  # This job assumes an AWS role via OIDC, and the build roles trust branch
+  # pushes only (`ref:refs/heads/<branch>`: each repo's build branch, which is
+  # its default branch today and `develop` once it follows the git flow, korz-root
+  # change 2026-12-29-git-flow-develop-master), so a PR from a fork or an
+  # untrusted branch cannot mint credentials. That restriction is correct
   # and deliberate.
   #
   # But a `pull_request` run has a different `sub` claim, so it is REJECTED with

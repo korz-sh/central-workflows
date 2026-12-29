@@ -32,7 +32,8 @@ SH
 chmod +x "$W/bin/aws"
 WANT_RUNS_ON='${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"'"'"korz-cloud-utility"'"'"') }}'
 
-for job in deploy-staging deploy-prod; do
+# deploy-prod is gone (staging only, git flow C4: tests/deploy-lambda-staging-only.test.sh).
+for job in deploy-staging; do
   script="$(job_field "$job" login-ecr)"
   : > "$W/out"
   if [ -z "$script" ]; then
