@@ -106,11 +106,10 @@ jobs:
     if: |
       inputs.build-conclusion == 'success' &&
       inputs.trigger-branch == inputs.staging-branch
-    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility y no
-    # paga minutos de CodeBuild. Default literal porque las variables de la
-    # org no llegan a los repos privados que llaman esto (change
-    # 2026-12-01-ci-build-cost, riesgo R1). La imagen se construye en
-    # build-docker-ecr.yml, que sí sigue en CodeBuild.
+    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility. Default
+    # literal porque las variables de la org no llegan a los repos privados
+    # que llaman esto (change 2026-12-01-ci-build-cost, riesgo R1). La imagen
+    # se construye en build-docker-ecr.yml.
     runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
@@ -433,11 +432,10 @@ jobs:
 
   deploy-prod:
     if: inputs.build-conclusion == 'success' && inputs.prod-branch != '' && inputs.trigger-branch == inputs.prod-branch
-    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility y no
-    # paga minutos de CodeBuild. Default literal porque las variables de la
-    # org no llegan a los repos privados que llaman esto (change
-    # 2026-12-01-ci-build-cost, riesgo R1). La imagen se construye en
-    # build-docker-ecr.yml, que sí sigue en CodeBuild.
+    # Sin Docker: aws cli, curl y git. Corre en el runner ECS utility. Default
+    # literal porque las variables de la org no llegan a los repos privados
+    # que llaman esto (change 2026-12-01-ci-build-cost, riesgo R1). La imagen
+    # se construye en build-docker-ecr.yml.
     runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
