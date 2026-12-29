@@ -80,10 +80,9 @@ on:
 
 jobs:
   deploy:
-    # Sin Docker (aws cli + jq), así que no paga un minuto de CodeBuild: corre
-    # en el runner ECS utility. El default es literal porque las variables de
-    # la org no llegan a los repos privados que llaman esto (change
-    # 2026-12-01-ci-build-cost, riesgo R1).
+    # Sin Docker (aws cli + jq), así que corre en el runner ECS utility. El
+    # default es literal porque las variables de la org no llegan a los repos
+    # privados que llaman esto (change 2026-12-01-ci-build-cost, riesgo R1).
     runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write

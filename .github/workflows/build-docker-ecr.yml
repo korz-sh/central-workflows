@@ -57,8 +57,8 @@ on:
         default: ''
         description: >-
           JSON runner label(s) for the build job, e.g. '"ubicloud-standard-2"'
-          (ci-cost-reduction). Empty: today's routing (CodeBuild project, then
-          KORZ_BUILD_RUNNER_LABELS).
+          (ci-cost-reduction). Empty: today's routing (ubuntu-latest for public
+          repos or KORZ_RUNNER_BACKEND=github, then KORZ_BUILD_RUNNER_LABELS).
     secrets:
       AWS_ROLE_ARN_STAGING:
         required: true
@@ -134,12 +134,12 @@ jobs:
     # El CI (tests, lint, contract) es liviano y sigue donde diga
     # KORZ_RUNNER_LABELS. Sin la variable nueva, esto cae a ubuntu-latest, que
     # es el default correcto para un repo que no configuró nada.
-    # KORZ_CODEBUILD_PROJECT tiene precedencia: el label de CodeBuild exige el
-    # run_id interpolado (codebuild-<proyecto>-<run_id>-<run_attempt>) y GitHub
-    # NO evalúa ${{ }} dentro de valores de variables, así que el formato se
-    # arma acá con format(). Sin esa var, KORZ_BUILD_RUNNER_LABELS como
-    # siempre, y sin ninguna, ubuntu-latest.
-    runs-on: ${{ inputs.runner-labels != '' && fromJSON(inputs.runner-labels) || (github.event.repository.private == false || vars.KORZ_RUNNER_BACKEND == 'github') && 'ubuntu-latest' || vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
+    # Orden: el input runner-labels, después ubuntu-latest para repos públicos
+    # (o KORZ_RUNNER_BACKEND=github), después KORZ_BUILD_RUNNER_LABELS, y sin
+    # nada, ubuntu-latest. Ya no hay rama de CodeBuild: infraestructure#614
+    # destruyó los proyectos runner y sus webhooks, así que un label
+    # codebuild-<proyecto>-... quedaría en cola para siempre (t_51cbbb69).
+    runs-on: ${{ inputs.runner-labels != '' && fromJSON(inputs.runner-labels) || (github.event.repository.private == false || vars.KORZ_RUNNER_BACKEND == 'github') && 'ubuntu-latest' || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
     permissions:
       contents: write
       id-token: write

@@ -26,7 +26,7 @@ def transform(text):
         if line.startswith("    runs-on: ${{ ") and "KORZ_RUNNER_BACKEND" not in line:
             expr = line.strip().removeprefix("runs-on: ${{ ").removesuffix(" }}")
             # Native Semgrep and tiny orchestration jobs can use cheaper AWS
-            # profiles. Real Docker jobs keep their existing CodeBuild routing.
+            # profiles. Real Docker jobs keep their existing build routing.
             if job == "sast":
                 expr = "vars.KORZ_SECURITY_RUNNER_LABELS != '' && fromJSON(vars.KORZ_SECURITY_RUNNER_LABELS) || " + expr
             elif job in {"gate", "changes", "update-tfvars"}:

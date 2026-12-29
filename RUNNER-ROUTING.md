@@ -26,10 +26,12 @@ The default threshold is 10 reserved minutes plus 90 minutes of headroom. Settin
 
 Billing errors select AWS if writing the variable still works. A dead controller, expired PAT or failed variable update can leave the last value in place: monitor Lambda errors and use GitHub's billing budget as the independent spending limit. Check for per-repo variable overrides if a repo ignores the organization setting.
 
-Rollback routing by setting a repository backend to `aws`, or disabling the controller and setting the organization backend to `aws`. Unset the two profile variables to return to old AWS labels. Do this before removing task definitions/images. Native Semgrep can keep running on the prior CodeBuild/hosted runner; restore its former container if needed.
+Rollback routing by setting a repository backend to `aws`, or disabling the controller and setting the organization backend to `aws`. Unset the two profile variables to return to old AWS labels. Do this before removing task definitions/images. Native Semgrep can keep running on the hosted runner; restore its former container if needed.
+
+CodeBuild is not a runner backend any more. infraestructure#614 destroyed the staging CodeBuild runner projects and their webhooks, so a `codebuild-<project>-...` label would queue forever. No workflow here may name the old project variable; `scripts/test_no_codebuild_runner.py` enforces that and rejects any `codebuild` runner label. The database migration CodeBuild project (`db-migrate.yml`) is a build that a utility job starts, not a runner, and is unaffected.
 
 ## Extending and verifying
 
 Add a named profile in Terraform's `runner_profiles`. Its task family, allowed webhook label and ECR retention are derived from that map. Add a Dockerfile target only if it needs different tools; the image build script discovers targets. Existing toolchain/database labels cannot be overwritten.
 
-Local checks: `python3 -m pytest scripts -q` here, and `python3 -m pytest app/stacks/ci-runners/lambda -q` plus Terraform fmt/validate in infraestructure. Measure AWS task time including image download and CodeBuild's rounded minutes against comparable jobs; GitHub step durations alone are not the bill.
+Local checks: `python3 -m pytest scripts -q` here, and `python3 -m pytest app/stacks/ci-runners/lambda -q` plus Terraform fmt/validate in infraestructure. Measure AWS task time including image download against comparable jobs; GitHub step durations alone are not the bill.

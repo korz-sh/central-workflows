@@ -9,7 +9,7 @@ spec.loader.exec_module(routing)
 def test_native_security_and_utility_keep_fallbacks_and_checks():
     text = """jobs:
   sast:
-    runs-on: ${{ vars.KORZ_CODEBUILD_PROJECT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.KORZ_RUNNER_LABELS || '"ubuntu-latest"') }}
     container: semgrep/semgrep:1.172.0
     steps:
       - uses: korz-sh/central-workflows/.github/actions/semgrep-scan@main
@@ -24,7 +24,10 @@ def test_native_security_and_utility_keep_fallbacks_and_checks():
     assert "container:" not in changed
     assert "KORZ_SECURITY_RUNNER_LABELS" in changed
     assert "KORZ_UTILITY_RUNNER_LABELS" in changed
-    assert "KORZ_CODEBUILD_PROJECT" in changed
+    # The sast fallback is kept verbatim behind the new branches.
+    fallback = "fromJSON(vars.KORZ_RUNNER_LABELS || '" + '"ubuntu-latest"' + "')"
+    assert "fromJSON(vars.KORZ_SECURITY_RUNNER_LABELS) || " + fallback in changed
+    assert "codebuild" not in changed.lower()
     assert "lang: python" in changed
     assert "needs: [sast, supply-chain]" in changed
     assert routing.transform(changed) == changed
