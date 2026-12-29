@@ -16,18 +16,19 @@ name: Contract breaking-change gate (Reusable)
 #       uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
 #
 # Deploy mode (`deploy: true`): the same check, run by a producer's deploy
-# workflow on the commit that reached the default branch, so a break that got in
+# workflow on the commit being deployed, so a break that got in
 # without review cannot deploy. Branch protection is not available to private
 # repos on the Free plan, so this is where the gate is enforced. The caller sets
-# `ref` to the commit being deployed and gives the job `actions: read`; the base
+# `ref` to the commit being deployed, `base-branch` to the branch it deploys from
+# (`develop` for staging), and gives the job `actions: read`; the base
 # is `base_ref` (a push's `before`) or else the last successful run of the
-# caller's own workflow. Edge cases (first deploy, force push) pass with a
-# notice; failing to look the last deploy up fails the job.
+# caller's own workflow on `base-branch`. Edge cases (first deploy, force push) pass with a
+# notice; failing to look the last deploy up fails the job, and so does an empty `base-branch`.
 #   jobs:
 #     contract-breaking:
 #       permissions: {contents: read, actions: read}
 #       uses: korz-sh/central-workflows/.github/workflows/contract-breaking.yml@<sha>
-#       with: {deploy: true, ref: "${{ github.event.workflow_run.head_sha }}"}
+#       with: {deploy: true, ref: "${{ github.event.workflow_run.head_sha }}", base-branch: develop}
 #
 # An intended break is waived by adding a line to `openapi.breaking-allowed.txt`
 # in the same PR; see the README section "Contract breaking-change gate".
@@ -53,6 +54,15 @@ on:
         type: string
         default: ''
       base_ref:
+        required: false
+        type: string
+        default: ''
+      # Deploy mode: the branch whose last successful run of the caller's workflow is the
+      # "previously deployed" commit. It was the repository's default branch; with the git flow
+      # (korz-root change 2026-12-29-git-flow-develop-master, C5) staging deploys from develop and
+      # production from the production branch, so the caller names it. Required in deploy mode
+      # (empty fails the job); ignored on a PR.
+      base-branch:
         required: false
         type: string
         default: ''
@@ -93,12 +103,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
-          BRANCH: ${{ github.event.repository.default_branch }}
+          BRANCH: ${{ inputs.base-branch }}
           HEAD_SHA: ${{ inputs.ref }}
         run: |
           file="${WORKFLOW_REF#*/.github/workflows/}"; file="${file%%@*}"
           if [ -z "$BRANCH" ] || [ -z "$HEAD_SHA" ] || [ -z "$file" ]; then
-            echo "::error::contract-breaking: deploy mode needs the default branch, inputs.ref and the caller workflow (got branch='$BRANCH' ref='$HEAD_SHA' file='$file')"; exit 2
+            echo "::error::contract-breaking: deploy mode needs base-branch, inputs.ref and the caller workflow (got base-branch='$BRANCH' ref='$HEAD_SHA' file='$file'). Pass base-branch: the branch this workflow deploys from (develop for staging)."; exit 2
+          fi
+          # The branch goes into a URL query: plain branch names only.
+          if ! [[ "$BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$BRANCH" == *..* ]]; then
+            echo "::error::contract-breaking: base-branch is not a plain branch name. The gate did NOT run."; exit 2
           fi
           if ! sha=$(gh api "repos/$REPO/actions/workflows/$file/runs?status=success&branch=$BRANCH&per_page=30" \
                       --jq "[.workflow_runs[] | select(.head_sha != \"$HEAD_SHA\")] | first | .head_sha // \"\""); then

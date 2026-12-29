@@ -1,0 +1,123 @@
+{
+  "_snapshot": "Every caller of deploy-lambda.yml on 2026-12-29, read from each default branch head: entitlement-api 43066f9, identity-api 8383a02, korz-query-api f8ff749, korz-store-api 76c6b6b, payments-service-api d7ba0cd, rbac-api fe7a467, web-api 28b6cca. Inline staging deployers (web-client, mcp-servers, korz-agents, agent-platform-api) do not call it.",
+  "entitlement-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "ecr-repo": "entitlement-api",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "staging-branch": "main",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  },
+  "identity-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "create-release-tag": true,
+      "ecr-repo": "identity-v2",
+      "image-digest": "${{ needs.image-digest.outputs.digest }}",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "staging-branch": "master",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  },
+  "korz-query-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "ecr-repo": "korz-query-api",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "prod-branch": "",
+      "staging-branch": "main",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  },
+  "korz-store-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "ecr-repo": "korz-store-api",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "prod-branch": "",
+      "staging-branch": "main",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  },
+  "payments-service-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "ecr-repo": "payments-service",
+      "health-path": "/internal/health",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "prod-branch": "",
+      "staging-branch": "main",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  },
+  "rbac-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "create-release-tag": true,
+      "ecr-repo": "rbac-api",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "staging-branch": "master",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  },
+  "web-api": {
+    "file": ".github/workflows/deploy.yml",
+    "ref": "main",
+    "secrets": [
+      "AWS_ROLE_ARN_DEPLOY_HUB",
+      "AWS_ROLE_ARN_PROD",
+      "AWS_ROLE_ARN_STAGING"
+    ],
+    "with": {
+      "build-conclusion": "${{ github.event.workflow_run.conclusion }}",
+      "ecr-repo": "web-api",
+      "image-registry": "${{ vars.TOOLING_ECR_REGISTRY || '' }}",
+      "prod-branch": "",
+      "staging-branch": "main",
+      "trigger-branch": "${{ github.event.workflow_run.head_branch }}"
+    }
+  }
+}

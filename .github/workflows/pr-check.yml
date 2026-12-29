@@ -7,15 +7,22 @@
 # repos at once -- web-api, rbac-api, identity-api-v2, entitlement-api,
 # korz-query-api, payments-service-api.
 #
-# All of them call these workflows at @main, so main IS the release channel.
-# There is no staging step between a merge here and everyone else's CI.
+# All of them call these workflows by ref, so whatever `main` points at IS the release channel.
+# Callers on `@main` get every merge to main at once; callers pinned to a sha get it when they
+# repin.
+#
+# Branch flow (git flow stage 1, korz-root change 2026-12-29-git-flow-develop-master, C6):
+# work merges into `develop` after this check passes; a release is `release/<name>` cut from
+# develop and merged into `main`. A PR into main runs nothing here: its tree already passed on
+# develop, and a release must not wait for, or be changed by, a second run. Stacked PRs into
+# feature branches still run.
 name: PR Check
 
 on:
   pull_request:
-    branches: ['**']   # stacked PRs included (KOR-159)
+    branches-ignore: [main]   # every base but main: develop and stacked PRs (KOR-159)
   push:
-    branches: [main]
+    branches: [develop]
 
 permissions:
   contents: read
@@ -25,7 +32,8 @@ jobs:
     # Stays pinned to ubuntu-latest while everything else in the org moved to
     # `vars.KORZ_RUNNER_LABELS` (KOR-320), deliberately.
     #
-    # This job is the required status check on this repo's main, and this repo is
+    # This job is the required status check for merging into develop (it was main's
+    # before the git flow; a release PR into main runs nothing), and this repo is
     # the release channel for six others. Both runner strategies have a failure
     # mode: pinned dies when the hosted quota is exhausted, switched QUEUES
     # FOREVER when the variable names self-hosted labels with no runner
@@ -244,6 +252,14 @@ jobs:
         run: bash tests/agentcore-prod.test.sh
       - name: deploy-prod release workflow (guard, promote, migrate, deploy, record)
         run: bash tests/deploy-prod.test.sh
+      - name: deploy-lambda is staging only; develop deploys by digest (git flow C4)
+        run: bash tests/deploy-lambda-staging-only.test.sh
+      - name: staging receipt (git flow C2)
+        run: bash tests/staging-receipt.test.sh
+      - name: contract-breaking deploy mode takes base-branch (git flow C5)
+        run: bash tests/contract-breaking-base-branch.test.sh
+      - name: branch flow, every test wired, caller pin check (git flow C6)
+        run: bash tests/branch-flow.test.sh
       - name: staging deploys wake staging first (sleeper)
         run: bash tests/stage-wake.test.sh
 

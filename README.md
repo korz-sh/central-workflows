@@ -2,6 +2,21 @@
 
 Reusable GitHub Actions workflows for all Korz services. Each service repo calls these via `workflow_call` — no duplicated pipeline logic.
 
+## Branches, releases and pins
+
+This repo follows the git flow of korz-root change `2026-12-29-git-flow-develop-master`:
+
+- `develop` is the default branch and the base of every PR. PR Check runs on every PR except PRs
+  into `main`, and on pushes to `develop`. Merging needs it green.
+- `main` is the release channel. A release is a `release/<yyyy-mm-dd>-<name>` branch cut from a
+  green `develop`, merged into `main` by a PR that runs no check (its tree already passed). The
+  resulting `main` sha is the one callers pin.
+- **Callers pin a full 40-hex sha of `main`**, never `@main`, a tag or a short sha. A caller on
+  `@main` gets every release at once, with no review on its side, so every change here must keep
+  today's inputs, secrets and events working (deprecate, never remove, an input a caller passes).
+  `scripts/check-caller-pins.sh <caller>/.github/workflows` lists the references that are not
+  pinned; each repo's own switch repins its callers.
+
 ## Where jobs run (`KORZ_RUNNER_LABELS`)
 
 Test and lint jobs read their `runs-on` from an org variable:
@@ -149,10 +164,13 @@ deploy `needs:`:
     with:
       deploy: true
       ref: ${{ github.event.workflow_run.head_sha }}
+      base-branch: develop      # the branch this workflow deploys from; required in deploy mode
 ```
 
 It compares the commit with `base_ref` (a push's `before`, optional) or else the last successful
-run of the caller's workflow on the default branch. No previous deploy, or a `before` that is
+run of the caller's workflow on `base-branch` (it used to be the default branch; with the git flow
+staging deploys from `develop` and production from the production branch, so the caller says
+which). An empty or malformed `base-branch` in deploy mode fails the job. No previous deploy, or a `before` that is
 zeros or no longer an ancestor (force push) with nothing else to use: passes with a notice. A
 `deployed` that is no longer an ancestor is compared at the merge base. If the lookup of the last
 deploy fails, the job fails. A break that is waived by an `openapi.breaking-allowed.txt` line is
@@ -207,36 +225,63 @@ jobs:
 
 ### Deploy
 
-#### `deploy-lambda.yml` — Deploy ECR image to AWS Lambda
+#### `deploy-lambda.yml` — Deploy an ECR image to the staging Lambda
 
-Triggered via `workflow_run`. Caller passes event context as inputs.
+Staging only. Production is `deploy-prod.yml`. Triggered via `workflow_run`; the caller passes the
+event context as inputs.
 
 ```yaml
-# In your service repo:
+# In your service repo (after its git flow switch):
 on:
   workflow_run:
     workflows: ['Build']
-    branches: [develop, main]
+    branches: [develop]
     types: [completed]
 
 jobs:
   deploy:
-    uses: korz-sh/central-workflows/.github/workflows/deploy-lambda.yml@main
+    needs: [image-digest]       # downloads Build's `image-digest` artifact (identity-api pattern)
+    uses: korz-sh/central-workflows/.github/workflows/deploy-lambda.yml@<sha>
     with:
       ecr-repo: my-service                                          # required
       build-conclusion: ${{ github.event.workflow_run.conclusion }} # required
       trigger-branch: ${{ github.event.workflow_run.head_branch }}  # required
-      staging-branch: develop           # optional, default: develop
-      extra-staging-branch: master      # optional — second branch for staging
-      aws-region-staging: us-east-2     # optional
-      aws-region-prod: us-east-1        # optional
-      create-release-tag: false         # optional — git tag on prod deploy
+      staging-branch: develop                                       # required
+      image-digest: ${{ needs.image-digest.outputs.digest }}        # required with develop
+      image-registry: ${{ vars.TOOLING_ECR_REGISTRY || '' }}        # optional, two-hop tooling path
+      health-path: /health                                          # optional
     secrets:
       AWS_ROLE_ARN_STAGING: ${{ secrets.AWS_ROLE_ARN_STAGING }}
-      AWS_ROLE_ARN_PROD: ${{ secrets.AWS_ROLE_ARN_PROD }}
+      AWS_ROLE_ARN_DEPLOY_HUB: ${{ secrets.AWS_ROLE_ARN_DEPLOY_HUB }}
 ```
 
-Lambda function names are read from repository variables `LAMBDA_FUNCTION_STAGING` and `LAMBDA_FUNCTION_PROD`.
+With `staging-branch: develop` an empty `image-digest` fails before any credential: develop
+deploys by digest, never `:latest`. A caller still on its old default branch may leave it empty
+and gets `:latest` with a notice, as before. The function name is the repository variable
+`LAMBDA_FUNCTION_STAGING`.
+
+Deprecated and kept only so today's callers still parse: `prod-branch` (must be empty; set, the
+run fails in job `refuse-prod`), `create-release-tag` and `aws-region-prod` (ignored), secret
+`AWS_ROLE_ARN_PROD` (optional, unused). Drop them when you next touch the caller.
+
+#### `staging-receipt.yml` — Record what staging runs
+
+Called by the staging workflow as a job after its deploy. It uploads an artifact `staging-receipt`
+(`receipt.json`: repo, staging branch, commit, its git tree, workflow name and file, run id and
+attempt, `images` map of `sha256:` digests). The production proof reads it to deploy exactly the
+digests staging ran for the same tree. Repo, run and workflow come from the github context, the
+tree from git; the commit must belong to the triggering event and be on the staging branch.
+
+```yaml
+  staging-receipt:
+    needs: [deploy, image-digest]
+    permissions: {contents: read}
+    uses: korz-sh/central-workflows/.github/workflows/staging-receipt.yml@<sha>
+    with:
+      commit: ${{ github.event.workflow_run.head_sha }}
+      staging-branch: develop
+      images: '{"my-service": "${{ needs.image-digest.outputs.digest }}"}'
+```
 
 #### `deploy-web-client.yml` — Inline build + SSM tag promotion
 

@@ -1,0 +1,126 @@
+name: Staging receipt (Reusable)
+
+# The staging receipt (git flow stage 1, korz-root change 2026-12-29-git-flow-develop-master,
+# design 5.2). After a green staging deploy, the caller's staging workflow calls this as a job
+# that `needs:` the deploy, and it uploads an artifact named `staging-receipt`:
+#
+#   {"schema": 1, "repo": "korz-sh/<repo>", "staging_branch": "develop", "commit": "<sha>",
+#    "tree": "<git tree of commit>", "staging_workflow": "<caller workflow name>",
+#    "workflow_ref": "<repo>/.github/workflows/<file>@<ref>", "run_id": <n>, "run_attempt": <n>,
+#    "images": {"<image>": "sha256:<64 hex>"}, "created_at": "<UTC>"}
+#
+# The production proof (stage 2, not in this file) finds the develop commit whose tree equals the
+# production commit's tree, takes that commit's newest successful staging run, reads this artifact
+# and deploys exactly these digests. A run whose deploy failed has conclusion `failure`, so a
+# receipt from it is never used; that is why the caller puts this job after the deploy.
+#
+# What is trusted: repo, run id, attempt, workflow name and file come from the github context
+# (in a reusable workflow it is the caller's run), never from inputs. The tree is computed from
+# git. The commit must be the head of the triggering Build (workflow_run), the pushed commit
+# (push) or a commit on the staging branch (workflow_dispatch from that branch), and must be on
+# the staging branch. `images` is the caller's data and is validated: 1-64 entries of
+# lowercase names and `sha256:<64 hex>` digests. No AWS, no credentials, no write permission.
+#
+# Caller (deploy.yml on workflow_run, after the job that deployed):
+#   staging-receipt:
+#     needs: [deploy, image-digest]
+#     permissions: {contents: read}
+#     uses: korz-sh/central-workflows/.github/workflows/staging-receipt.yml@<sha>
+#     with:
+#       commit: ${{ github.event.workflow_run.head_sha }}
+#       staging-branch: develop
+#       images: '{"payments-service": "${{ needs.image-digest.outputs.digest }}"}'
+#
+# Artifacts last 90 days by default. A release must reach production within that window, or the
+# proof fails closed and staging has to be redeployed to write a fresh receipt.
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+        description: >-
+          Full sha staging now runs: github.event.workflow_run.head_sha (deploy on workflow_run)
+          or github.sha (inline staging on push).
+      staging-branch:
+        required: true
+        type: string
+        description: Branch that deploys staging (develop once the repo has switched).
+      images:
+        required: true
+        type: string
+        description: >-
+          JSON object, one entry per image deployed to staging:
+          '{"<image>": "sha256:<64 hex>"}'. 1 to 64 entries.
+      retention-days:
+        required: false
+        type: number
+        default: 90
+        description: Days GitHub keeps the receipt (capped by the repository setting).
+    outputs:
+      tree:
+        description: Git tree of the commit the receipt is for.
+        value: ${{ jobs.receipt.outputs.tree }}
+
+jobs:
+  receipt:
+    # Sin Docker: git, jq y un upload. Runner utility, como deploy-lambda.
+    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      tree: ${{ steps.write.outputs.tree }}
+    steps:
+      # The staging branch with its history: the commit must be on it, and its tree is read here.
+      - name: Check out the staging branch
+        uses: actions/checkout@v7
+        with:
+          ref: refs/heads/${{ inputs.staging-branch }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: caller
+
+      # The script, at the exact commit of THIS workflow file, so a caller pinned to a sha runs
+      # the script of that sha (same as contract-breaking.yml). This repo is public.
+      - uses: actions/checkout@v7
+        with:
+          repository: korz-sh/central-workflows
+          ref: ${{ github.job_workflow_sha }}
+          path: .central-workflows
+          persist-credentials: false
+
+      # Everything through env, nothing interpolated into the script.
+      - name: Write the receipt
+        id: write
+        working-directory: caller
+        env:
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.commit }}
+          STAGING_BRANCH: ${{ inputs.staging-branch }}
+          IMAGES: ${{ inputs.images }}
+          STAGING_WORKFLOW: ${{ github.workflow }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
+          WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_EVENT: ${{ github.event.workflow_run.event }}
+          WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          OUT_DIR: ${{ github.workspace }}/staging-receipt
+        run: bash ../.central-workflows/scripts/staging-receipt.sh
+
+      - name: Upload the receipt
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-receipt
+          path: staging-receipt/receipt.json
+          if-no-files-found: error
+          # A re-run of this job replaces it; run_attempt in the file says which attempt wrote it.
+          overwrite: true
+          retention-days: ${{ inputs.retention-days }}
