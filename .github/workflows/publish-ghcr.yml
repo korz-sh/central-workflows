@@ -47,8 +47,9 @@ permissions:
 jobs:
   publish:
     name: Build & Push to GHCR
-    # CodeBuild, igual que build-docker-ecr.yml, y por el mismo motivo: este job
-    # CONSTRUYE UNA IMAGEN, y eso no se puede hacer en los runners de Fargate.
+    # KORZ_BUILD_RUNNER_LABELS (y sin ella ubuntu-latest), igual que
+    # build-docker-ecr.yml, y por el mismo motivo: este job CONSTRUYE UNA
+    # IMAGEN, y eso no se puede hacer en los runners de Fargate.
     #
     # El seccomp de Fargate bloquea `clone(CLONE_NEWUSER)`, así que ningún engine
     # rootless arranca ahí. El síntoma es este, y se venía repitiendo en cada
@@ -58,13 +59,14 @@ jobs:
     #
     # Un arreglo anterior movió este job de `ubuntu-latest` a los runners de la
     # org (KOR-320), lo cual resolvió "el job no arranca" pero dejó "el job
-    # arranca y no puede buildear". Los jobs que compilan van a CodeBuild; los
-    # que sólo corren tests se quedan en Fargate.
+    # arranca y no puede buildear". Los jobs que compilan no van a Fargate; los
+    # que sólo corren tests se quedan ahí. La rama de CodeBuild que este job
+    # tenía se fue con los proyectos runner (infraestructure#614, t_51cbbb69).
     #
     # Consecuencia real mientras estuvo roto: `Publish` en rojo hace que el gate
     # de deploy no despache. Un arreglo del webhook de facturación se mergeó a
     # main y NO llegó a staging por esto.
-    runs-on: ${{ vars.KORZ_CODEBUILD_PROJECT != '' && format('codebuild-{0}-{1}-{2}', vars.KORZ_CODEBUILD_PROJECT, github.run_id, github.run_attempt) || fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars.KORZ_BUILD_RUNNER_LABELS || '"ubuntu-latest"') }}
     outputs:
       image-tag: ${{ steps.version.outputs.tag }}
 
