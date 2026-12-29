@@ -5,9 +5,12 @@
 # which digest each image has. The production proof (C3, stage 2) reads it later.
 #
 # What may be trusted: the receipt asserts facts, so as few of them as possible come from the
-# caller. repo, run id, attempt, workflow name and workflow file come from the github context;
-# the tree is computed from git; the commit must be bound to the triggering event and be on the
-# staging branch. Only `images` is caller data, and it is validated strictly.
+# caller. repo, run id, attempt, workflow name and workflow file come from the github context,
+# and so do event, trigger_run_id and trigger_workflow_path (the Build run stage 2 re-reads
+# from the API); the tree is computed from git; the commit must be bound to the triggering
+# event and be on the staging branch. Only `images` is caller data, and it is validated
+# strictly: one JSON document, unique names in ECR syntax. A refusal or a failed write leaves
+# no receipt.json.
 #
 # Static YAML checks plus the script run against throwaway git repos. No AWS, no network.
 # Usage: staging-receipt.test.sh
@@ -75,7 +78,7 @@ check "write step runs the script from the pinned checkout, inside the caller ch
   "('caller', 'bash ../.central-workflows/scripts/staging-receipt.sh')"
 check "write step env: context facts from github.*, only commit/branch/images from inputs" \
   'sorted(step("write")["env"].items())' \
-  "[('COMMIT', '\${{ inputs.commit }}'), ('EVENT_NAME', '\${{ github.event_name }}'), ('EVENT_REF', '\${{ github.ref }}'), ('EVENT_SHA', '\${{ github.sha }}'), ('IMAGES', '\${{ inputs.images }}'), ('OUT_DIR', '\${{ github.workspace }}/staging-receipt'), ('REPO', '\${{ github.repository }}'), ('RUN_ATTEMPT', '\${{ github.run_attempt }}'), ('RUN_ID', '\${{ github.run_id }}'), ('STAGING_BRANCH', '\${{ inputs.staging-branch }}'), ('STAGING_WORKFLOW', '\${{ github.workflow }}'), ('WORKFLOW_REF', '\${{ github.workflow_ref }}'), ('WR_CONCLUSION', '\${{ github.event.workflow_run.conclusion }}'), ('WR_EVENT', '\${{ github.event.workflow_run.event }}'), ('WR_HEAD_BRANCH', '\${{ github.event.workflow_run.head_branch }}'), ('WR_HEAD_REPO', '\${{ github.event.workflow_run.head_repository.full_name }}'), ('WR_HEAD_SHA', '\${{ github.event.workflow_run.head_sha }}')]"
+  "[('COMMIT', '\${{ inputs.commit }}'), ('EVENT_NAME', '\${{ github.event_name }}'), ('EVENT_REF', '\${{ github.ref }}'), ('EVENT_SHA', '\${{ github.sha }}'), ('IMAGES', '\${{ inputs.images }}'), ('OUT_DIR', '\${{ github.workspace }}/staging-receipt'), ('REPO', '\${{ github.repository }}'), ('RUN_ATTEMPT', '\${{ github.run_attempt }}'), ('RUN_ID', '\${{ github.run_id }}'), ('STAGING_BRANCH', '\${{ inputs.staging-branch }}'), ('STAGING_WORKFLOW', '\${{ github.workflow }}'), ('WORKFLOW_REF', '\${{ github.workflow_ref }}'), ('WR_CONCLUSION', '\${{ github.event.workflow_run.conclusion }}'), ('WR_EVENT', '\${{ github.event.workflow_run.event }}'), ('WR_HEAD_BRANCH', '\${{ github.event.workflow_run.head_branch }}'), ('WR_HEAD_REPO', '\${{ github.event.workflow_run.head_repository.full_name }}'), ('WR_HEAD_SHA', '\${{ github.event.workflow_run.head_sha }}'), ('WR_PATH', '\${{ github.event.workflow_run.path }}'), ('WR_RUN_ID', '\${{ github.event.workflow_run.id }}')]"
 check "no \${{ }} inside any run: script (everything goes through env)" \
   '[s.get("name") for s in steps if "${{" in (s.get("run") or "")]' "[]"
 check "upload: artifact staging-receipt, the file only, fail if missing, re-run replaces it" \
@@ -118,6 +121,7 @@ run_script() {
     EVENT_NAME=workflow_run EVENT_REF=refs/heads/develop EVENT_SHA="$TIP" \
     WR_HEAD_SHA="$TIP" WR_HEAD_BRANCH=develop WR_EVENT=push \
     WR_HEAD_REPO=korz-sh/payments-service-api WR_CONCLUSION=success \
+    WR_RUN_ID=987654321 WR_PATH=.github/workflows/build.yml \
     "$@" timeout 30 bash -e -o pipefail "$SCRIPT" 2>&1)"
   RC=$?
 }
@@ -126,8 +130,13 @@ receipt() { jq -c "$1" "$W/out/receipt.json" 2>/dev/null; }
 run_script
 if [ "$RC" -eq 0 ] && [ -f "$W/out/receipt.json" ]; then ok "workflow_run from a push to develop: receipt written"
 else fail "good case rc=$RC: $OUT"; fi
-[ "$(receipt 'keys')" = '["commit","created_at","images","repo","run_attempt","run_id","schema","staging_branch","staging_workflow","tree","workflow_ref"]' ] \
-  && ok "receipt fields are the design 5.2 contract plus workflow_ref and created_at" || fail "receipt keys: $(receipt 'keys')"
+[ "$(receipt 'keys')" = '["commit","created_at","event","images","repo","run_attempt","run_id","schema","staging_branch","staging_workflow","tree","trigger_run_id","trigger_workflow_path","workflow_ref"]' ] \
+  && ok "receipt fields are the design 5.2 contract plus workflow_ref, event provenance and created_at" || fail "receipt keys: $(receipt 'keys')"
+[ "$(receipt '[.event, .trigger_run_id, .trigger_workflow_path]')" = '["workflow_run",987654321,".github/workflows/build.yml"]' ] \
+  && ok "receipt provenance on workflow_run: event, numeric Build run id, Build workflow path" \
+  || fail "provenance: $(receipt '[.event, .trigger_run_id, .trigger_workflow_path]')"
+ls -A "$W/out" | grep -qvx receipt.json && fail "temp file left next to the receipt: $(ls -A "$W/out")" \
+  || ok "only receipt.json in the output dir (the temp file was moved)"
 [ "$(receipt '[.schema, .repo, .staging_branch, .commit, .tree, .staging_workflow, .run_id, .run_attempt]')" \
   = "[1,\"korz-sh/payments-service-api\",\"develop\",\"$TIP\",\"$TIP_TREE\",\"Deploy to Lambda\",123456789,1]" ] \
   && ok "receipt values: schema 1, repo, branch, commit, git tree, workflow, numeric run id/attempt" \
@@ -148,10 +157,19 @@ run_script COMMIT="$OLD" WR_HEAD_SHA="$OLD"
 [ "$RC" -eq 0 ] && [ "$(receipt '.tree')" = "\"$OLD_TREE\"" ] \
   && ok "an older develop commit (later merges landed meanwhile) gets its own tree" || fail "older commit rc=$RC: $OUT"
 
-run_script EVENT_NAME=push WR_HEAD_SHA= WR_HEAD_BRANCH= WR_EVENT= WR_HEAD_REPO= WR_CONCLUSION=
+NOWR=(WR_HEAD_SHA= WR_HEAD_BRANCH= WR_EVENT= WR_HEAD_REPO= WR_CONCLUSION= WR_RUN_ID= WR_PATH=)
+run_script EVENT_NAME=push "${NOWR[@]}"
 [ "$RC" -eq 0 ] && ok "inline staging (push to develop, commit = github.sha)" || fail "push good rc=$RC: $OUT"
-run_script EVENT_NAME=workflow_dispatch COMMIT="$OLD" WR_HEAD_SHA= WR_HEAD_BRANCH= WR_EVENT= WR_HEAD_REPO= WR_CONCLUSION=
+[ "$(receipt '[.event, .trigger_run_id, .trigger_workflow_path]')" = '["push",null,null]' ] \
+  && ok "receipt provenance on push: event push, no triggering run" || fail "push provenance: $(receipt '[.event, .trigger_run_id, .trigger_workflow_path]')"
+run_script EVENT_NAME=workflow_dispatch COMMIT="$OLD" "${NOWR[@]}"
 [ "$RC" -eq 0 ] && ok "dispatch on develop for an older develop commit" || fail "dispatch good rc=$RC: $OUT"
+[ "$(receipt '[.event, .trigger_run_id, .trigger_workflow_path]')" = '["workflow_dispatch",null,null]' ] \
+  && ok "receipt provenance on dispatch: event workflow_dispatch, no triggering run" || fail "dispatch provenance: $(receipt '[.event, .trigger_run_id, .trigger_workflow_path]')"
+L128="$(printf 'a%.0s' $(seq 128))"
+run_script IMAGES="{\"$L128\":\"$D1\",\"a.b_c-d/e-f\":\"$D2\",\"x\":\"$D2\"}"
+[ "$RC" -eq 0 ] && [ "$(receipt '.images | length')" = 3 ] \
+  && ok "image names: 128 chars, single . _ - separators, one-char name" || fail "names good rc=$RC: $OUT"
 run_script WR_EVENT=workflow_dispatch
 [ "$RC" -eq 0 ] && ok "workflow_run from a dispatched Build" || fail "wr dispatch rc=$RC: $OUT"
 
@@ -163,18 +181,24 @@ refuse() {
   else fail "accepted: $what (rc=$RC, receipt $( [ -e "$W/out/receipt.json" ] && echo written || echo absent)): $OUT"; fi
 }
 NL=$'\n'
-refuse "a pull_request event" EVENT_NAME=pull_request
-refuse "a pull_request_target event" EVENT_NAME=pull_request_target
-refuse "a schedule event" EVENT_NAME=schedule
+# refuse_for <description> <message substring> VAR=value ...: refused, and for that reason.
+refuse_for() {
+  local what="$1" why="$2"; shift 2
+  refuse "$what" "$@"
+  grep -qF -- "$why" <<<"$OUT" || fail "refused for another reason: $what (want: $why): $OUT"
+}
+refuse_for "a pull_request event" "does not deploy staging" EVENT_NAME=pull_request "${NOWR[@]}"
+refuse_for "a pull_request_target event" "does not deploy staging" EVENT_NAME=pull_request_target "${NOWR[@]}"
+refuse_for "a schedule event" "does not deploy staging" EVENT_NAME=schedule "${NOWR[@]}"
 refuse "workflow_run of a pull_request Build" WR_EVENT=pull_request
 refuse "workflow_run of a Build from a fork" WR_HEAD_REPO=someone/payments-service-api
 refuse "workflow_run of a failed Build" WR_CONCLUSION=failure
 refuse "workflow_run: commit is not the Build head" WR_HEAD_SHA="$OLD"
 refuse "workflow_run: Build ran on another branch" WR_HEAD_BRANCH=feature
-refuse "push: ref is not the staging branch" EVENT_NAME=push EVENT_REF=refs/heads/feature
-refuse "push: commit is not github.sha" EVENT_NAME=push EVENT_SHA="$OLD"
-refuse "dispatch from another branch" EVENT_NAME=workflow_dispatch EVENT_REF=refs/heads/feature
-refuse "dispatch from a tag" EVENT_NAME=workflow_dispatch EVENT_REF=refs/tags/develop
+refuse_for "push: ref is not the staging branch" "the push is not to the staging branch" EVENT_NAME=push "${NOWR[@]}" EVENT_REF=refs/heads/feature
+refuse_for "push: commit is not github.sha" "commit is not the pushed commit" EVENT_NAME=push "${NOWR[@]}" EVENT_SHA="$OLD"
+refuse_for "dispatch from another branch" "the dispatch is not from the staging branch" EVENT_NAME=workflow_dispatch "${NOWR[@]}" EVENT_REF=refs/heads/feature
+refuse_for "dispatch from a tag" "the dispatch is not from the staging branch" EVENT_NAME=workflow_dispatch "${NOWR[@]}" EVENT_REF=refs/tags/develop
 refuse "a commit that is not on the staging branch" COMMIT="$FEAT" WR_HEAD_SHA="$FEAT"
 refuse "a commit that does not exist" COMMIT="$(printf 'b%.0s' $(seq 40))" WR_HEAD_SHA="$(printf 'b%.0s' $(seq 40))"
 refuse "a short sha" COMMIT="${TIP:0:12}" WR_HEAD_SHA="${TIP:0:12}"
@@ -207,6 +231,52 @@ refuse "images: a name with a newline" IMAGES="{\"pay\\nments\":\"$D1\"}"
 refuse "images: a name with a trailing newline" IMAGES="{\"payments-service\\n\":\"$D1\"}"
 refuse "images: an empty name" IMAGES="{\"\":\"$D1\"}"
 refuse "images: more than 64 entries" IMAGES="$(jq -nc --arg d "$D1" '[range(65) | {key: "img\(.)", value: $d}] | from_entries')"
+# F1: exactly one JSON document.
+ONE='images is not one JSON object'; DUP='images has a duplicate image name'
+refuse_for "images: two valid documents" "$ONE" IMAGES="{\"a\":\"$D1\"} {\"b\":\"$D2\"}"
+refuse_for "images: an invalid then a valid document" "$ONE" IMAGES="{\"a\":\"x\"} {\"b\":\"$D1\"}"
+refuse_for "images: a valid document then a number" "$ONE" IMAGES="{\"a\":\"$D1\"} 1"
+refuse "images: a valid document then truncated JSON" IMAGES="{\"a\":\"$D1\"} {\"b\":"
+# F3: duplicate names (jq would keep the last) and ECR repository syntax.
+refuse_for "images: a duplicate name" "$DUP" IMAGES="{\"a\":\"$D1\",\"a\":\"$D2\"}"
+refuse_for "images: a duplicate name spelt with a \\u escape" "$DUP" IMAGES="{\"a\":\"$D1\",\"\\u0061\":\"$D2\"}"
+refuse_for "images: a duplicate name whose first value is an object" "$DUP" IMAGES="{\"a\":{\"x\":1},\"a\":\"$D2\"}"
+refuse_for "images: the same name in two documents" "$DUP" IMAGES="{\"a\":\"$D1\"} {\"a\":\"$D2\"}"
+refuse_for "images: a name with .." "$ONE" IMAGES="{\"a/../b\":\"$D1\"}"
+refuse_for "images: a name with a .. segment only" "$ONE" IMAGES="{\"a..b\":\"$D1\"}"
+refuse_for "images: a name with //" "$ONE" IMAGES="{\"a//b\":\"$D1\"}"
+refuse_for "images: a name with a trailing /" "$ONE" IMAGES="{\"a/\":\"$D1\"}"
+refuse_for "images: a name with a leading /" "$ONE" IMAGES="{\"/a\":\"$D1\"}"
+refuse_for "images: a name with a trailing separator" "$ONE" IMAGES="{\"a-\":\"$D1\"}"
+refuse_for "images: a segment starting with a separator" "$ONE" IMAGES="{\"a/-b\":\"$D1\"}"
+refuse_for "images: a name with two separators in a row" "$ONE" IMAGES="{\"a-_b\":\"$D1\"}"
+refuse_for "images: a name of 129 chars" "$ONE" IMAGES="{\"${L128}a\":\"$D1\"}"
+# F2: the triggering Build run comes from the github context and has its shape.
+RID='the triggering Build run id is not a number'; WP='the triggering Build workflow path is not'
+OUTSIDE='a triggering run is set outside workflow_run'
+refuse_for "workflow_run: no triggering run id" "$RID" WR_RUN_ID=
+refuse_for "workflow_run: a non-numeric triggering run id" "$RID" WR_RUN_ID=12x
+refuse_for "workflow_run: a triggering run id with a trailing newline" "$RID" WR_RUN_ID="987654321$NL"
+refuse_for "workflow_run: no triggering workflow path" "$WP" WR_PATH=
+refuse_for "workflow_run: a triggering workflow path outside .github/workflows" "$WP" WR_PATH=build.yml
+refuse_for "workflow_run: a triggering workflow path with .." "$WP" WR_PATH=.github/workflows/../x.yml
+refuse_for "workflow_run: a triggering workflow path with a ref" "$WP" WR_PATH=.github/workflows/build.yml@main
+refuse_for "workflow_run: a triggering workflow path with a trailing newline" "$WP" WR_PATH=".github/workflows/build.yml$NL"
+refuse_for "push with a triggering run id set" "$OUTSIDE" EVENT_NAME=push "${NOWR[@]}" WR_RUN_ID=1
+refuse_for "dispatch with a triggering workflow path set" "$OUTSIDE" EVENT_NAME=workflow_dispatch "${NOWR[@]}" WR_PATH=.github/workflows/build.yml
+
+# F1: a failed write leaves no receipt (temp file, moved only on success). A jq that fails
+# while writing the receipt, after printing part of it.
+mkdir -p "$W/badjq"
+REALJQ="$(command -v jq)"
+printf '#!/usr/bin/env bash\ncase " $* " in *" created_at "*) printf "{\\"schema\\":"; exit 5 ;; esac\nexec "%s" "$@"\n' "$REALJQ" > "$W/badjq/jq"
+chmod +x "$W/badjq/jq"
+SAVEPATH="$PATH"; PATH="$W/badjq:$PATH"
+run_script
+PATH="$SAVEPATH"
+if [ "$RC" -ne 0 ] && grep -q '::error::.*could not write the receipt' <<<"$OUT" && [ ! -e "$W/out/receipt.json" ] \
+   && [ -z "$(ls -A "$W/out" 2>/dev/null)" ]; then ok "a failed write leaves no receipt.json and no temp file"
+else fail "failed write (rc=$RC, out dir: $(ls -A "$W/out" 2>/dev/null | tr '\n' ' ')): $OUT"; fi
 
 # The script never prints the commit message or anything from git log (author-controlled text).
 run_script
