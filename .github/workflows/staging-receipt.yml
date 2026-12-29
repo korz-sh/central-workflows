@@ -7,6 +7,8 @@ name: Staging receipt (Reusable)
 #   {"schema": 1, "repo": "korz-sh/<repo>", "staging_branch": "develop", "commit": "<sha>",
 #    "tree": "<git tree of commit>", "staging_workflow": "<caller workflow name>",
 #    "workflow_ref": "<repo>/.github/workflows/<file>@<ref>", "run_id": <n>, "run_attempt": <n>,
+#    "event": "workflow_run|push|workflow_dispatch", "trigger_run_id": <n>|null,
+#    "trigger_workflow_path": ".github/workflows/<file>"|null,
 #    "images": {"<image>": "sha256:<64 hex>"}, "created_at": "<UTC>"}
 #
 # The production proof (stage 2, not in this file) finds the develop commit whose tree equals the
@@ -15,11 +17,15 @@ name: Staging receipt (Reusable)
 # receipt from it is never used; that is why the caller puts this job after the deploy.
 #
 # What is trusted: repo, run id, attempt, workflow name and file come from the github context
-# (in a reusable workflow it is the caller's run), never from inputs. The tree is computed from
+# (in a reusable workflow it is the caller's run), never from inputs. So do `event` and, on
+# workflow_run, `trigger_run_id` / `trigger_workflow_path` (the Build run that triggered the
+# deploy; null on push and workflow_dispatch): stage 2 reads that run from the GitHub API and
+# checks its head_sha, head_branch, event and conclusion itself. The tree is computed from
 # git. The commit must be the head of the triggering Build (workflow_run), the pushed commit
 # (push) or a commit on the staging branch (workflow_dispatch from that branch), and must be on
-# the staging branch. `images` is the caller's data and is validated: 1-64 entries of
-# lowercase names and `sha256:<64 hex>` digests. No AWS, no credentials, no write permission.
+# the staging branch. `images` is the caller's data and is validated: exactly one JSON object of
+# 1-64 entries, unique names in ECR repository syntax (no empty segment, no `..`, no trailing
+# `/`), `sha256:<64 hex>` digests. No AWS, no credentials, no write permission.
 #
 # Caller (deploy.yml on workflow_run, after the job that deployed):
 #   staging-receipt:
@@ -112,6 +118,8 @@ jobs:
           WR_EVENT: ${{ github.event.workflow_run.event }}
           WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WR_RUN_ID: ${{ github.event.workflow_run.id }}
+          WR_PATH: ${{ github.event.workflow_run.path }}
           OUT_DIR: ${{ github.workspace }}/staging-receipt
         run: bash ../.central-workflows/scripts/staging-receipt.sh
 
