@@ -119,7 +119,13 @@ jobs:
 
   promote:
     needs: guard
-    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    # t_d2b986c8 F1.1: the jobs that can assume the tooling release role (promote, deploy, and migrate through
+    # db-migrate.yml env prod) run on a GitHub-hosted runner: a literal label that no org or repo variable
+    # changes. No self-hosted runner (the tooling korz-cloud-utility fleet, or one registered with any label)
+    # ever holds their OIDC token. The release roles' trust also requires runner_environment github-hosted and
+    # this file at the pinned sha (infraestructure app/stacks/ci-release), so a token from anywhere else is
+    # refused even if this line changed. guard and record never get an id-token and stay on the utility fleet.
+    runs-on: ubuntu-24.04
     permissions:
       id-token: write
       contents: read
@@ -227,7 +233,7 @@ jobs:
   deploy:
     needs: [promote, migrate]
     if: ${{ !cancelled() && !inputs.promote-only && needs.promote.result == 'success' && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
-    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    runs-on: ubuntu-24.04 # t_d2b986c8 F1.1: GitHub-hosted only (see promote)
     permissions:
       id-token: write
       contents: read
