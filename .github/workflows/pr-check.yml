@@ -252,6 +252,8 @@ jobs:
         run: bash tests/agentcore-prod.test.sh
       - name: deploy-prod release workflow (guard, promote, migrate, deploy, record)
         run: bash tests/deploy-prod.test.sh
+      - name: release-role jobs run on GitHub-hosted runners only (t_d2b986c8 F1.1)
+        run: bash tests/release-runners.test.sh
       - name: deploy-lambda is staging only; develop deploys by digest (git flow C4)
         run: bash tests/deploy-lambda-staging-only.test.sh
       - name: staging receipt (git flow C2)

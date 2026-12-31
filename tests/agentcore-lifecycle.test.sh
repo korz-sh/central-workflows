@@ -67,9 +67,10 @@ if run_case "no lifecycle" "{$BASE}"; then
   fi
 fi
 
-# 3. The deploy job has no Docker step, so it runs on the ECS utility runner, with a
-#    literal default because org variables do not reach the private callers.
-WANT='${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"'"'"korz-cloud-utility"'"'"') }}'
+# 3. The deploy job has no Docker step, so stage runs on the ECS utility runner, with a
+#    literal default because org variables do not reach the private callers. prod (the
+#    tooling release role) runs on a GitHub-hosted runner (t_d2b986c8 F1.1).
+WANT='${{ inputs.deploy-target == '"'"'prod'"'"' && '"'"'ubuntu-24.04'"'"' || fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"'"'"korz-cloud-utility"'"'"') }}'
 RUNS_ON="$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["deploy"]["runs-on"])' "$WF")"
 if [ "$RUNS_ON" = "$WANT" ]; then
   echo "ok    deploy runs on the utility chain"

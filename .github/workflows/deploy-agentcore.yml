@@ -83,7 +83,10 @@ jobs:
     # Sin Docker (aws cli + jq), así que corre en el runner ECS utility. El
     # default es literal porque las variables de la org no llegan a los repos
     # privados que llaman esto (change 2026-12-01-ci-build-cost, riesgo R1).
-    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    # t_d2b986c8 F1.1: deploy-target prod (the tooling release role) runs on a GitHub-hosted runner, a literal
+    # label no variable changes; stage keeps the utility fleet. The release roles' trust also requires
+    # runner_environment github-hosted (infraestructure app/stacks/ci-release).
+    runs-on: ${{ inputs.deploy-target == 'prod' && 'ubuntu-24.04' || fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
       contents: read

@@ -59,7 +59,10 @@ on:
 
 jobs:
   migrate:
-    runs-on: ${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
+    # t_d2b986c8 F1.1: env prod (deploy-prod.yml's migrate, with the tooling release role as the hub) runs on a
+    # GitHub-hosted runner, a literal label; stage keeps the utility fleet. The release roles' trust also requires
+    # runner_environment github-hosted, so a prod migrate on a self-hosted runner gets no release credential.
+    runs-on: ${{ inputs.env == 'prod' && 'ubuntu-24.04' || fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '"korz-cloud-utility"') }}
     permissions:
       id-token: write
       contents: read
