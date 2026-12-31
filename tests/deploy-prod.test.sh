@@ -49,8 +49,8 @@ grep -nE 'AWS_ROLE_ARN_(STAGING|PROD)' "$WF" >/dev/null \
   && fail "names AWS_ROLE_ARN_STAGING/AWS_ROLE_ARN_PROD" || ok "never names AWS_ROLE_ARN_STAGING/AWS_ROLE_ARN_PROD"
 check "output image-uri is the promote job's tooling digest URI" 'call["outputs"]["image-uri"]["value"]' '${{ jobs.promote.outputs.image-uri }}'
 check "jobs" 'list(jobs)' "['guard', 'promote', 'migrate', 'deploy', 'record']"
-check "every step job runs on the utility runner" \
-  '[v.get("runs-on") for v in jobs.values() if "steps" in v] == [RUNS] * 4' "True"
+check "release-role step jobs run on ubuntu-24.04, the others on the utility runner (t_d2b986c8)" \
+  '[(k, v.get("runs-on")) for k, v in jobs.items() if "steps" in v] == [("guard", RUNS), ("promote", "ubuntu-24.04"), ("deploy", "ubuntu-24.04"), ("record", RUNS)]' "True"
 check "AWS jobs get id-token: write and contents: read" \
   '[jobs[j].get("permissions") for j in ("promote", "migrate", "deploy")]' \
   "[{'id-token': 'write', 'contents': 'read'}, {'id-token': 'write', 'contents': 'read'}, {'id-token': 'write', 'contents': 'read'}]"
