@@ -463,13 +463,13 @@ jobs:
                 blocks: [
                   {type: "section",
                    text: {type: "mrkdwn",
-                          text: "\\($icon)  *\\($agent)*  →  `\\($env)`\\($estado)\\n`\\($image)`"}},
+                          text: "\($icon)  *\($agent)*  →  `\($env)`\($estado)\n`\($image)`"}},
                   {type: "context", elements: [
                     {type: "image",
-                     image_url: "https://github.com/\\($actor).png?size=32",
+                     image_url: "https://github.com/\($actor).png?size=32",
                      alt_text: $actor},
                     {type: "mrkdwn",
-                     text: "*\\($actor)* · <\\($commit_url)|`\\($sha)`> · runtime `\\($rid)` · <\\($run_url)|ver el run>"}
+                     text: "*\($actor)* · <\($commit_url)|`\($sha)`> · runtime `\($rid)` · <\($run_url)|ver el run>"}
                   ]}
                 ]}]}' > /tmp/slack.json
           # LA WEB API DE SLACK CONTESTA HTTP 200 CUANDO FALLA.
