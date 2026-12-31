@@ -17,6 +17,21 @@ This repo follows the git flow of korz-root change `2026-12-29-git-flow-develop-
   `scripts/check-caller-pins.sh <caller>/.github/workflows` lists the references that are not
   pinned; each repo's own switch repins its callers.
 
+### Release jobs are GitHub-hosted, always
+
+The jobs that can assume the tooling release role (`KORZ_RELEASE_ROLE_ARN`) never read a runner
+variable. `deploy-prod.yml` `promote` and `deploy`, `db-migrate.yml` with `env: prod`, and
+`deploy-agentcore.yml` with `deploy-target: prod` run on `ubuntu-24.04`, a literal label (t_d2b986c8 F1.1,
+sec-audit of infraestructure#650). The tooling self-hosted fleet (`korz-cloud-utility`) is run by tooling
+principals, and a release job there would hand its OIDC token to whoever controls the fleet or can register a
+runner. `guard` and `record` get no `id-token` and stay on the utility fleet; stage keeps it too.
+
+The release roles' trust is the second lock (infraestructure `app/stacks/ci-release`). It accepts only a
+token whose `job_workflow_ref` is one of these files at the pinned `main` sha, and whose `sub` (under each
+release repo's subject template `["repo", "runner_environment", "context"]`) carries
+`runner_environment:github-hosted`. So releasing a new `main` sha that these roles must trust is a hand
+apply of ci-release too. `tests/release-runners.test.sh` checks the labels.
+
 ## Where jobs run (`KORZ_RUNNER_LABELS`)
 
 Test and lint jobs read their `runs-on` from an org variable:
