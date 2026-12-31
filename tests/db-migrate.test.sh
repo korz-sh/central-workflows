@@ -134,7 +134,7 @@ assert call["inputs"]["service"]["default"] == "" and call["inputs"]["migrate-co
 assert set(call["secrets"]) == {"AWS_ROLE_ARN", "AWS_ROLE_ARN_HUB"}, call["secrets"]
 assert call["secrets"]["AWS_ROLE_ARN"]["required"] is True and call["secrets"]["AWS_ROLE_ARN_HUB"]["required"] is False
 (job,) = d["jobs"].values()
-assert job["runs-on"] == "${{ fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '\"korz-cloud-utility\"') }}", job["runs-on"]
+assert job["runs-on"] == "${{ inputs.env == 'prod' && 'ubuntu-24.04' || fromJSON(vars.KORZ_UTILITY_RUNNER_LABELS || '\"korz-cloud-utility\"') }}", job["runs-on"]  # t_d2b986c8
 assert job["timeout-minutes"] == 40
 conc = job["concurrency"]
 assert "inputs.env" in conc["group"] and "github.repository" in conc["group"], conc
